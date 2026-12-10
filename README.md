@@ -1,15 +1,17 @@
 # memport
 
-**Portable memory for LLMs.** Switch models, switch agents, switch
-providers next week, and you don't start over.
+**Portable memory for LLMs. Bring your own model (BYOM), keep your
+own memory.** Switch models, switch agents, switch providers next
+week, and you don't start over.
 
 Every AI product you use is trying to own your memory. ChatGPT
 remembers things about you inside ChatGPT. Claude remembers things
 inside Claude. Switch tools and you re-explain everything, every
-time, forever. `memport` is the opposite bet: your memory lives in
-plain local files, not inside any one vendor's product, so any agent
-you point at the same directory picks up exactly where the last one
-left off.
+time, forever. `memport` is the opposite bet, the BYOM bet: the
+*model* is disposable and swappable, but your memory isn't tied to
+any one of them. It lives in plain local files, not inside any one
+vendor's product, so any agent (any model, any provider) you point
+at the same directory picks up exactly where the last one left off.
 
 Written in Go: the whole tool ships as a single static binary (no
 cgo, `CGO_ENABLED=0` builds clean), which is a more honest match for
@@ -58,12 +60,16 @@ Check `memport stats` to see which embedder is actually active
 
 ## Why this matters
 
-Point today's agent at `~/.memport`. Next month when a better model
-ships, point *that* agent at the same directory. It reads three files
-(schema, index, recent log) and the recent facts/vectors tables, and
-it's caught up. The memory was never inside the tool. It was always
+`memport` is built around BYOM (bring your own model): the tool and
+the memory stay fixed, the model behind the agent is the thing you
+swap freely. Point today's agent at `~/.memport`. Next month when a
+better model ships, point *that* agent at the same directory. It
+reads three files (schema, index, recent log) and the recent
+facts/vectors tables, and it's caught up. The memory was never
+inside the tool, and never tied to the model either. It was always
 just files you own, in formats (SQLite, markdown) that will be
-readable for decades regardless of which AI company exists by then.
+readable for decades regardless of which AI company or model exists
+by then.
 
 ## Build
 
