@@ -5,15 +5,15 @@ memory, regardless of which model is behind them -- that's the whole
 point of calling this "portable."
 
 Run directly:
-    portmem-mcp                      # root = ~/.portmem
-    PORTMEM_HOME=/path portmem-mcp   # or pass --root
+    memport-mcp                      # root = ~/.memport
+    MEMPORT_HOME=/path memport-mcp   # or pass --root
 
 Add to an MCP client config (example, Claude Desktop style):
     {
       "mcpServers": {
-        "portmem": {
-          "command": "portmem-mcp",
-          "env": {"PORTMEM_HOME": "/home/you/.portmem"}
+        "memport": {
+          "command": "memport-mcp",
+          "env": {"MEMPORT_HOME": "/home/you/.memport"}
         }
       }
     }
@@ -26,14 +26,14 @@ import os
 
 from mcp.server.mcpserver import MCPServer
 
-from portmem.memory import PortableMemory
+from memport.memory import PortableMemory
 
 mcp = MCPServer(
-    name="portmem",
+    name="memport",
     instructions=(
-        "Portable, local-first memory for LLMs. Call portmem_remember after "
+        "Portable, local-first memory for LLMs. Call memport_remember after "
         "learning anything worth keeping about the user or their projects. "
-        "Call portmem_recall before answering anything that might depend on "
+        "Call memport_recall before answering anything that might depend on "
         "prior context. The memory is plain local files, shared across every "
         "agent pointed at the same root, so it survives switching models."
     ),
@@ -45,13 +45,13 @@ _mem: PortableMemory | None = None
 def _get_mem() -> PortableMemory:
     global _mem
     if _mem is None:
-        root = os.environ.get("PORTMEM_HOME", "~/.portmem")
+        root = os.environ.get("MEMPORT_HOME", "~/.memport")
         _mem = PortableMemory(root=root)
     return _mem
 
 
 @mcp.tool()
-def portmem_remember(text: str, entity: str = "self", source: str = "agent") -> dict:
+def memport_remember(text: str, entity: str = "self", source: str = "agent") -> dict:
     """Store something worth remembering. The router decides whether it
     becomes a structured fact, a vector-searchable memory, or both;
     everything is always at least embedded for later semantic recall.
@@ -67,7 +67,7 @@ def portmem_remember(text: str, entity: str = "self", source: str = "agent") -> 
 
 
 @mcp.tool()
-def portmem_recall(query: str, top_k: int = 5) -> str:
+def memport_recall(query: str, top_k: int = 5) -> str:
     """Look up prior memory relevant to a query. Checks structured facts
     for direct lookups, the vector store for semantic matches, and the
     wiki for any synthesized pages on the topic. Returns a single
@@ -81,7 +81,7 @@ def portmem_recall(query: str, top_k: int = 5) -> str:
 
 
 @mcp.tool()
-def portmem_set_fact(entity: str, key: str, value: str) -> str:
+def memport_set_fact(entity: str, key: str, value: str) -> str:
     """Set a structured fact directly, bypassing the router. Use this
     when you already know it's an exact fact (e.g. a preference, a
     setting) rather than free text that needs routing.
@@ -91,7 +91,7 @@ def portmem_set_fact(entity: str, key: str, value: str) -> str:
 
 
 @mcp.tool()
-def portmem_get_fact(entity: str, key: str) -> str:
+def memport_get_fact(entity: str, key: str) -> str:
     """Look up one structured fact by exact entity + key."""
     fact = _get_mem().get_fact(entity, key)
     if fact is None:
@@ -100,7 +100,7 @@ def portmem_get_fact(entity: str, key: str) -> str:
 
 
 @mcp.tool()
-def portmem_stats() -> dict:
+def memport_stats() -> dict:
     """Report how much is stored in each memory tier, and where the
     files live on disk (useful for confirming portability -- these
     paths are everything; copy them and the memory moves with them).
@@ -109,11 +109,11 @@ def portmem_stats() -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="portmem MCP server")
-    parser.add_argument("--root", default=None, help="memory root dir (default: $PORTMEM_HOME or ~/.portmem)")
+    parser = argparse.ArgumentParser(description="memport MCP server")
+    parser.add_argument("--root", default=None, help="memory root dir (default: $MEMPORT_HOME or ~/.memport)")
     args = parser.parse_args()
     if args.root:
-        os.environ["PORTMEM_HOME"] = args.root
+        os.environ["MEMPORT_HOME"] = args.root
     mcp.run()
 
 

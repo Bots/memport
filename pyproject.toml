@@ -1,5 +1,5 @@
 [project]
-name = "portmem"
+name = "memport"
 version = "0.1.0"
 description = "Portable memory for LLMs: switch models without starting over."
 readme = "README.md"
@@ -11,12 +11,12 @@ dependencies = [
 ]
 
 [project.scripts]
-portmem = "portmem.cli:main"
-portmem-mcp = "portmem.mcp_server:main"
+memport = "memport.cli:main"
+memport-mcp = "memport.mcp_server:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["portmem*"]
+include = ["memport*"]

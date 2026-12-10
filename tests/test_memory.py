@@ -9,9 +9,9 @@ import tempfile
 
 import pytest
 
-from portmem.chunking import chunk_text
-from portmem.memory import PortableMemory
-from portmem.router import HeuristicRouter
+from memport.chunking import chunk_text
+from memport.memory import PortableMemory
+from memport.router import HeuristicRouter
 
 
 @pytest.fixture(scope="module")

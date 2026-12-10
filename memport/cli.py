@@ -1,11 +1,11 @@
-"""CLI: portmem remember / recall / fact / stats / export.
+"""CLI: memport remember / recall / fact / stats / export.
 
-    portmem remember "my favorite editor is neovim"
-    portmem recall "what is my favorite editor"
-    portmem fact set self timezone MST
-    portmem fact get self timezone
-    portmem stats
-    portmem export backup.json
+    memport remember "my favorite editor is neovim"
+    memport recall "what is my favorite editor"
+    memport fact set self timezone MST
+    memport fact get self timezone
+    memport stats
+    memport export backup.json
 """
 
 from __future__ import annotations
@@ -15,11 +15,11 @@ import json
 import os
 import sys
 
-from portmem.memory import PortableMemory
+from memport.memory import PortableMemory
 
 
 def _root_from_args(args: argparse.Namespace) -> str:
-    return args.root or os.environ.get("PORTMEM_HOME", "~/.portmem")
+    return args.root or os.environ.get("MEMPORT_HOME", "~/.memport")
 
 
 def cmd_remember(args: argparse.Namespace) -> None:
@@ -79,8 +79,8 @@ def cmd_export(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="portmem", description="Portable memory for LLMs.")
-    parser.add_argument("--root", default=None, help="memory root dir (default: $PORTMEM_HOME or ~/.portmem)")
+    parser = argparse.ArgumentParser(prog="memport", description="Portable memory for LLMs.")
+    parser.add_argument("--root", default=None, help="memory root dir (default: $MEMPORT_HOME or ~/.memport)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("remember", help="store something, auto-routed across tiers")

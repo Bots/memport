@@ -1,4 +1,4 @@
-"""portmem: portable memory for LLMs.
+"""memport: portable memory for LLMs.
 
 Three storage tiers, one philosophy: everything lives in plain local
 files (SQLite databases, markdown), so the memory survives switching
@@ -15,7 +15,7 @@ Tiers:
                     query should look, across all three tiers
 """
 
-from portmem.memory import PortableMemory
+from memport.memory import PortableMemory
 
 __all__ = ["PortableMemory"]
 __version__ = "0.1.0"

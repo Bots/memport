@@ -1,12 +1,12 @@
 """PortableMemory: the single front door over all three tiers.
 
-    mem = PortableMemory("~/.portmem")
+    mem = PortableMemory("~/.memport")
     mem.remember("my favorite editor is neovim")   # -> structured fact
     mem.remember("<a 500-word note about a project>")  # -> vector + wiki suggestion
     mem.recall("what is my favorite editor")        # -> checks the right tier(s)
 
-Everything underneath is plain local files: ~/.portmem/facts.db,
-~/.portmem/vectors.db, ~/.portmem/wiki/*.md. Point a fresh agent, on
+Everything underneath is plain local files: ~/.memport/facts.db,
+~/.memport/vectors.db, ~/.memport/wiki/*.md. Point a fresh agent, on
 a fresh machine, at this one directory, and it has everything --
 that's the entire portability story.
 """
@@ -16,10 +16,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from portmem.chunking import chunk_text
-from portmem.router import HeuristicRouter
-from portmem.structured import Fact, StructuredStore
-from portmem.vector import Hit, VectorStore
+from memport.chunking import chunk_text
+from memport.router import HeuristicRouter
+from memport.structured import Fact, StructuredStore
+from memport.vector import Hit, VectorStore
 
 
 @dataclass
@@ -51,7 +51,7 @@ class RecallResult:
 
 
 class PortableMemory:
-    def __init__(self, root: str | Path = "~/.portmem", domain: str = "personal memory", embedder=None):
+    def __init__(self, root: str | Path = "~/.memport", domain: str = "personal memory", embedder=None):
         self.root = Path(root).expanduser()
         self.root.mkdir(parents=True, exist_ok=True)
         self.structured = StructuredStore(self.root / "facts.db")
@@ -59,7 +59,7 @@ class PortableMemory:
 
         # Lazy wiki import: avoids pulling in wiki machinery for callers
         # who only want fact/vector tiers.
-        from portmem.wiki import WikiStore
+        from memport.wiki import WikiStore
 
         self.wiki = WikiStore(self.root / "wiki", domain=domain)
         self.router = HeuristicRouter()
