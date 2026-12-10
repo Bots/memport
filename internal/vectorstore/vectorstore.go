@@ -1,0 +1,236 @@
+// Package vectorstore implements the fuzzy semantic recall tier:
+// chunks of text embedded via the pluggable embeddings.Embedder and
+// stored in SQLite (vector as a float32 BLOB). Search is brute-force
+// cosine similarity over everything in memory -- fine up to tens of
+// thousands of chunks, which covers one person's memory with a lot
+// of headroom. If that's ever not enough, swap in a real vector
+// index behind this same Store interface.
+package vectorstore
+
+import (
+	"database/sql"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/Bots/memport/internal/embeddings"
+)
+
+type Hit struct {
+	ID      int64
+	Text    string
+	Source  string
+	Tags    string
+	Score   float32
+	Created time.Time
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS chunks (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    text    TEXT NOT NULL,
+    source  TEXT NOT NULL,
+    tags    TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL,
+    model   TEXT NOT NULL,
+    dim     INTEGER NOT NULL,
+    vector  BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_source ON chunks(source);
+`
+
+type Store struct {
+	db       *sql.DB
+	embedder embeddings.Embedder
+}
+
+func Open(path string, embedder embeddings.Embedder) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("vectorstore: mkdir: %w", err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("vectorstore: open: %w", err)
+	}
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("vectorstore: schema: %w", err)
+	}
+	return &Store{db: db, embedder: embedder}, nil
+}
+
+func encodeVector(v []float32) []byte {
+	buf := make([]byte, 4*len(v))
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(f))
+	}
+	return buf
+}
+
+func decodeVector(b []byte) []float32 {
+	v := make([]float32, len(b)/4)
+	for i := range v {
+		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return v
+}
+
+func (s *Store) Add(text, source, tags string) (int64, error) {
+	ids, err := s.AddMany([]string{text}, source, tags)
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
+func (s *Store) AddMany(texts []string, source, tags string) ([]int64, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	vecs, err := s.embedder.Embed(texts)
+	if err != nil {
+		return nil, fmt.Errorf("vectorstore: embed: %w", err)
+	}
+	now := float64(time.Now().UnixNano()) / 1e9
+	ids := make([]int64, 0, len(texts))
+	for i, text := range texts {
+		res, err := s.db.Exec(
+			`INSERT INTO chunks (text, source, tags, created, model, dim, vector) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			text, source, tags, now, s.embedder.Name(), s.embedder.Dim(), encodeVector(vecs[i]),
+		)
+		if err != nil {
+			return nil, err
+		}
+		id, _ := res.LastInsertId()
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+type row struct {
+	id      int64
+	text    string
+	source  string
+	tags    string
+	created float64
+	vector  []float32
+}
+
+func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, error) {
+	q := `SELECT id, text, source, tags, created, vector FROM chunks`
+	args := []any{}
+	if sourceFilter != "" {
+		q += ` WHERE source = ?`
+		args = append(args, sourceFilter)
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var all []row
+	for rows.Next() {
+		var r row
+		var vecBytes []byte
+		if err := rows.Scan(&r.id, &r.text, &r.source, &r.tags, &r.created, &vecBytes); err != nil {
+			return nil, err
+		}
+		r.vector = decodeVector(vecBytes)
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+
+	qvecs, err := s.embedder.Embed([]string{query})
+	if err != nil {
+		return nil, fmt.Errorf("vectorstore: embed query: %w", err)
+	}
+	qvec := qvecs[0]
+	qnorm := norm(qvec)
+	if qnorm == 0 {
+		qnorm = 1
+	}
+
+	hits := make([]Hit, len(all))
+	for i, r := range all {
+		score := cosine(r.vector, qvec, qnorm)
+		hits[i] = Hit{
+			ID: r.id, Text: r.text, Source: r.source, Tags: r.tags,
+			Score: score, Created: time.Unix(0, int64(r.created*1e9)),
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
+	if topK > 0 && topK < len(hits) {
+		hits = hits[:topK]
+	}
+	return hits, nil
+}
+
+func norm(v []float32) float32 {
+	var sum float64
+	for _, x := range v {
+		sum += float64(x) * float64(x)
+	}
+	return float32(math.Sqrt(sum))
+}
+
+func cosine(a, b []float32, bNorm float32) float32 {
+	aNorm := norm(a)
+	if aNorm == 0 {
+		return 0
+	}
+	var dot float64
+	n := len(a)
+	if len(b) < n {
+		n = len(b)
+	}
+	for i := 0; i < n; i++ {
+		dot += float64(a[i]) * float64(b[i])
+	}
+	return float32(dot) / (aNorm * bNorm)
+}
+
+func (s *Store) DeleteSource(source string) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM chunks WHERE source = ?`, source)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (s *Store) Count() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM chunks`).Scan(&n)
+	return n, err
+}
+
+func (s *Store) Sources() ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT source FROM chunks ORDER BY source`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var src string
+		if err := rows.Scan(&src); err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Close() error { return s.db.Close() }

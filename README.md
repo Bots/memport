@@ -11,28 +11,50 @@ plain local files, not inside any one vendor's product, so any agent
 you point at the same directory picks up exactly where the last one
 left off.
 
+Written in Go: the whole tool ships as a single static binary (no
+cgo, `CGO_ENABLED=0` builds clean), which is a more honest match for
+the portability pitch than a language needing a venv or an npm
+install to even run. An earlier Python prototype is preserved in
+`legacy-python/` for reference.
+
 ## What it actually is
 
 Three storage tiers, one router deciding where things go:
 
 | Tier | What it's for | How it's stored |
 |---|---|---|
-| **Structured** | Exact facts: preferences, settings, a person's email, a project's repo URL | SQLite table, key/value by entity |
-| **Vector** | Fuzzy semantic recall: "what did I say about X" | SQLite + local embeddings (fastembed, no API key), brute-force cosine search |
+| **Structured** | Exact facts: preferences, settings, a person's email, a project's repo URL | SQLite table, key/value by entity (`modernc.org/sqlite`, pure Go, no cgo) |
+| **Vector** | Fuzzy semantic recall: "what did I say about X" | SQLite + embeddings, brute-force cosine search |
 | **Wiki** | Curated, cross-linked synthesis: pages worth reading, not just retrieving | Markdown files, [Karpathy's LLM-wiki convention](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) (`SCHEMA.md`, `index.md`, `log.md`) |
 
 A heuristic router decides, per write, where something belongs:
 "my favorite editor is neovim" becomes a structured fact (and still
-gets embedded, as a safety net). A 500-word note about a project gets
-embedded and flagged for a wiki page. Everything always lands in the
-vector tier at minimum, so nothing is ever silently dropped just
-because the heuristic missed a pattern.
+gets embedded, as a safety net). A long note gets embedded and
+flagged for a wiki page. Everything always lands in the vector tier
+at minimum, so nothing is ever silently dropped just because the
+heuristic missed a pattern.
 
-Everything is local-first. The embedding model (`BAAI/bge-small-en-v1.5`
-via `fastembed`, ONNX, CPU) downloads once and then runs fully offline
--- no API key required for the core loop. An API-based embedder can be
-swapped in later behind the same interface if you want higher-quality
-embeddings; it's optional, never required.
+## Embeddings: Ollama first, zero-dependency fallback always
+
+`memport` tries [Ollama](https://ollama.com)'s local `/api/embed`
+endpoint first (real neural embeddings, no API key, just a local
+HTTP call to something you may already be running). If Ollama isn't
+reachable or the model isn't pulled, it falls back automatically to
+a pure-Go hashed bag-of-words embedder: zero dependencies, always
+works, lower quality (catches shared vocabulary, not real meaning).
+
+This was a deliberate choice over embedding ONNX inference directly
+in the binary (`onnxruntime-go`, which needs cgo): delegating to
+Ollama keeps the whole binary cgo-free and lets the embedding quality
+upgrade independently of the tool itself. Pull an embedding model to
+get better recall:
+
+```bash
+ollama pull nomic-embed-text
+```
+
+Check `memport stats` to see which embedder is actually active
+(`ollama:nomic-embed-text` vs `hash-bow-fallback`).
 
 ## Why this matters
 
@@ -43,11 +65,14 @@ it's caught up. The memory was never inside the tool. It was always
 just files you own, in formats (SQLite, markdown) that will be
 readable for decades regardless of which AI company exists by then.
 
-## Install
+## Build
 
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
+go build -o bin/memport ./cmd/memport
+go build -o bin/memport-mcp ./cmd/memport-mcp
+
+# fully static, no cgo anywhere in the dependency tree:
+CGO_ENABLED=0 go build -o bin/memport ./cmd/memport
 ```
 
 ## CLI
@@ -74,6 +99,7 @@ or `$MEMPORT_HOME`.
 
 ```bash
 memport-mcp                       # root = ~/.memport
+memport-mcp --root /path          # or pass --root
 MEMPORT_HOME=/path memport-mcp    # or set the env var
 ```
 
@@ -83,7 +109,7 @@ Add it to any MCP client's config, for example:
 {
   "mcpServers": {
     "memport": {
-      "command": "memport-mcp",
+      "command": "/path/to/memport-mcp",
       "env": { "MEMPORT_HOME": "/home/you/.memport" }
     }
   }
@@ -97,13 +123,13 @@ memory.
 
 ## Library
 
-```python
-from memport import PortableMemory
+```go
+import "github.com/Bots/memport/internal/memory"
 
-mem = PortableMemory("~/.memport")
-mem.remember("my favorite editor is neovim")
-result = mem.recall("what is my favorite editor")
-print(result.as_text())
+mem, _ := memory.Open("~/.memport", memory.Options{})
+mem.Remember("my favorite editor is neovim", "", "")
+result, _ := mem.Recall("what is my favorite editor", 5)
+fmt.Println(result.AsText())
 ```
 
 ## On the wiki tier specifically
@@ -114,15 +140,14 @@ It deliberately does not try to fake real cross-referencing in code
 -- that's a judgment call an LLM makes well and a regex makes badly.
 Point a coding agent at `~/.memport/wiki` directly (it's just
 Karpathy's convention) and have it actually curate the pages: merge
-duplicates, add `[[wikilinks]]`, flag contradictions. See the
-`llm-wiki` pattern this follows for the full operations model
-(ingest / query / lint).
+duplicates, add `[[wikilinks]]`, flag contradictions.
 
 ## Status
 
-MVP. Heuristic (regex) routing only -- an LLM-backed router with the
-same interface (`route_write` / `route_read`) is the natural next
-step for better fact extraction and smarter wiki-worthiness
-decisions. Vector search is brute-force cosine in Python/numpy, fine
-to tens of thousands of chunks; a real vector index is a drop-in
-upgrade behind the same `VectorStore` interface if you outgrow that.
+MVP, rewritten in Go from an initial Python prototype (preserved in
+`legacy-python/`). Heuristic (regex) routing only -- an LLM-backed
+router with the same interface is the natural next step for better
+fact extraction and smarter wiki-worthiness decisions. Vector search
+is brute-force cosine in plain Go, fine to tens of thousands of
+chunks; a real vector index is a drop-in upgrade behind the same
+`vectorstore.Store` interface if you outgrow that.
