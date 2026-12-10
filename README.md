@@ -75,10 +75,46 @@ by then.
 ```bash
 go build -o bin/memport ./cmd/memport
 go build -o bin/memport-mcp ./cmd/memport-mcp
+go build -o bin/memport-tui ./cmd/memport-tui
 
 # fully static, no cgo anywhere in the dependency tree:
 CGO_ENABLED=0 go build -o bin/memport ./cmd/memport
 ```
+
+## TUI
+
+A plain scrolling transcript, same look as the CLI output, no boxes
+or dashboards -- just `> ` and whatever you type:
+
+```bash
+memport-tui                  # root = ~/.memport
+memport-tui --root /path     # or pass --root
+MEMPORT_HOME=/path memport-tui
+```
+
+Same grammar as the CLI, typed interactively instead of one process
+per command:
+
+```
+> remember my favorite editor is neovim
+fact(s) stored:
+  self.favorite_editor = neovim
+stored (1 chunk(s) embedded for semantic recall)
+
+> recall what is my favorite editor
+Known facts:
+- self.favorite_editor = neovim
+
+Related memories:
+- (0.80) my favorite editor is neovim
+
+> stats
+> help
+> quit
+```
+
+It's a thin shell over the exact same `memory.PortableMemory` the CLI
+and MCP server use -- no separate code path, no behavior drift.
 
 ## CLI
 

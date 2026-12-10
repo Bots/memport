@@ -96,8 +96,8 @@ func (e *OllamaEmbedder) Embed(texts []string) ([][]float32, error) {
 	return out.Embeddings, nil
 }
 
-func (e *OllamaEmbedder) Dim() int      { return e.dim }
-func (e *OllamaEmbedder) Name() string  { return "ollama:" + e.model }
+func (e *OllamaEmbedder) Dim() int     { return e.dim }
+func (e *OllamaEmbedder) Name() string { return "ollama:" + e.model }
 
 // ---- Pure-Go hashed bag-of-words fallback -----------------------------
 
