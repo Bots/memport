@@ -18,6 +18,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/Bots/memport/internal/sqliteutil"
 )
 
 type Fact struct {
@@ -48,11 +50,11 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("structured: mkdir: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteutil.DSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("structured: open: %w", err)
 	}
-	if _, err := db.Exec(schema); err != nil {
+	if err := sqliteutil.ExecSchemaWithRetry(db, schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("structured: schema: %w", err)
 	}
