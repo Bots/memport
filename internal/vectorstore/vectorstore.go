@@ -124,10 +124,10 @@ type row struct {
 }
 
 func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, error) {
-	q := `SELECT id, text, source, tags, created, vector FROM chunks`
-	args := []any{}
+	q := `SELECT id, text, source, tags, created, vector FROM chunks WHERE model = ?`
+	args := []any{s.embedder.Name()}
 	if sourceFilter != "" {
-		q += ` WHERE source = ?`
+		q += ` AND source = ?`
 		args = append(args, sourceFilter)
 	}
 	rows, err := s.db.Query(q, args...)
@@ -213,12 +213,24 @@ func (s *Store) DeleteSource(source string) (int64, error) {
 
 func (s *Store) Count() (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM chunks`).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM chunks WHERE model = ?`, s.embedder.Name()).Scan(&n)
+	return n, err
+}
+
+// StaleModelCount returns chunks embedded under a different model
+// than the one currently active. Search quietly excludes these
+// (comparing vectors across models is meaningless), but they aren't
+// lost -- they become searchable again the moment the original
+// embedder (e.g. Ollama) is available again. Surfaced via Stats so
+// this is visible instead of a silent gap.
+func (s *Store) StaleModelCount() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM chunks WHERE model != ?`, s.embedder.Name()).Scan(&n)
 	return n, err
 }
 
 func (s *Store) Sources() ([]string, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT source FROM chunks ORDER BY source`)
+	rows, err := s.db.Query(`SELECT DISTINCT source FROM chunks WHERE model = ? ORDER BY source`, s.embedder.Name())
 	if err != nil {
 		return nil, err
 	}

@@ -270,13 +270,14 @@ func (m *PortableMemory) Recall(query string, topK int) (RecallResult, error) {
 }
 
 type Stats struct {
-	Root          string   `json:"root"`
-	Facts         int      `json:"facts"`
-	Entities      []string `json:"entities"`
-	VectorChunks  int      `json:"vector_chunks"`
-	VectorSources []string `json:"vector_sources"`
-	WikiPages     int      `json:"wiki_pages"`
-	Embedder      string   `json:"embedder"`
+	Root             string   `json:"root"`
+	Facts            int      `json:"facts"`
+	Entities         []string `json:"entities"`
+	VectorChunks     int      `json:"vector_chunks"`
+	VectorSources    []string `json:"vector_sources"`
+	WikiPages        int      `json:"wiki_pages"`
+	Embedder         string   `json:"embedder"`
+	StaleModelChunks int      `json:"stale_model_chunks,omitempty"`
 }
 
 func (m *PortableMemory) Stats() (Stats, error) {
@@ -296,18 +297,23 @@ func (m *PortableMemory) Stats() (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
+	staleCount, err := m.Vector.StaleModelCount()
+	if err != nil {
+		return Stats{}, err
+	}
 	pages, err := m.Wiki.ListPages()
 	if err != nil {
 		return Stats{}, err
 	}
 	return Stats{
-		Root:          m.Root,
-		Facts:         factCount,
-		Entities:      entities,
-		VectorChunks:  vecCount,
-		VectorSources: vecSources,
-		WikiPages:     len(pages),
-		Embedder:      m.Embedder.Name(),
+		Root:             m.Root,
+		Facts:            factCount,
+		Entities:         entities,
+		VectorChunks:     vecCount,
+		VectorSources:    vecSources,
+		WikiPages:        len(pages),
+		Embedder:         m.Embedder.Name(),
+		StaleModelChunks: staleCount,
 	}, nil
 }
 
