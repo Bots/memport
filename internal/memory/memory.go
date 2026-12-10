@@ -27,8 +27,8 @@ import (
 
 type Options struct {
 	Domain      string
-	OllamaURL   string // defaults to http://localhost:11434
-	OllamaModel string // defaults to embeddings.DefaultOllamaModel
+	OllamaURL   string              // defaults to http://localhost:11434
+	OllamaModel string              // defaults to embeddings.DefaultOllamaModel
 	Embedder    embeddings.Embedder // overrides Ollama auto-detect entirely (mainly for tests)
 }
 
