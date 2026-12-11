@@ -10,9 +10,12 @@ import (
 )
 
 // fakeOllama returns a test server whose /api/generate always answers
-// with the given raw decision JSON, regardless of the prompt -- these
+// with the given raw decision text, regardless of the prompt -- these
 // tests are about Curate's orchestration (does it apply what the
-// model says), not about prompting a real model well.
+// model says), not about prompting a real model well. Uses the real
+// labeled-line format the prompt actually asks for (see
+// curator.BuildPrompt), not JSON -- JSON is only a fallback path,
+// covered directly in the curator package's own tests.
 func fakeOllama(t *testing.T, response string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +43,7 @@ func TestCurateDryRunLeavesPageUntouched(t *testing.T) {
 		t.Fatalf("expected 1 unreviewed page, got %+v err=%v", before, err)
 	}
 
-	srv := fakeOllama(t, `{"action":"discard","merge_into":"","reasoning":"not useful"}`)
+	srv := fakeOllama(t, "ACTION: discard\nMERGE_INTO:\nREASONING: not useful")
 	chat := curator.NewChatClient(srv.URL, "fake-model")
 
 	outcomes, err := m.Curate(chat, true /* dryRun */)
@@ -68,7 +71,7 @@ func TestCuratePromoteBumpsConfidenceToMedium(t *testing.T) {
 	}
 	page := pending[0]
 
-	srv := fakeOllama(t, `{"action":"promote","merge_into":"","reasoning":"substantial and standalone"}`)
+	srv := fakeOllama(t, "ACTION: promote\nMERGE_INTO:\nREASONING: substantial and standalone")
 	chat := curator.NewChatClient(srv.URL, "fake-model")
 
 	outcomes, err := m.Curate(chat, false)
@@ -107,7 +110,7 @@ func TestCurateDiscardDeletesPage(t *testing.T) {
 	}
 	page := pending[0]
 
-	srv := fakeOllama(t, `{"action":"discard","merge_into":"","reasoning":"trivial, not worth keeping"}`)
+	srv := fakeOllama(t, "ACTION: discard\nMERGE_INTO:\nREASONING: trivial, not worth keeping")
 	chat := curator.NewChatClient(srv.URL, "fake-model")
 
 	if _, err := m.Curate(chat, false); err != nil {
@@ -134,7 +137,7 @@ func TestCurateMergeAppendsIntoTargetAndDeletesDraft(t *testing.T) {
 	}
 	draft := pending[0]
 
-	srv := fakeOllama(t, `{"action":"merge","merge_into":"neovim-setup","reasoning":"duplicates the existing page"}`)
+	srv := fakeOllama(t, "ACTION: merge\nMERGE_INTO: neovim-setup\nREASONING: duplicates the existing page")
 	chat := curator.NewChatClient(srv.URL, "fake-model")
 
 	outcomes, err := m.Curate(chat, false)
@@ -191,7 +194,7 @@ func TestConfirmReachesHighConfidenceAndStripsAgentTags(t *testing.T) {
 	}
 	page := pending[0]
 
-	srv := fakeOllama(t, `{"action":"promote","merge_into":"","reasoning":"looks solid"}`)
+	srv := fakeOllama(t, "ACTION: promote\nMERGE_INTO:\nREASONING: looks solid")
 	chat := curator.NewChatClient(srv.URL, "fake-model")
 	if _, err := m.Curate(chat, false); err != nil {
 		t.Fatal(err)
