@@ -28,7 +28,7 @@ func main() {
 		root = "~/.memport"
 	}
 
-	mem, err := memory.Open(root, memory.Options{})
+	mem, err := memory.Open(root, memory.Options{WikiPath: os.Getenv("MEMPORT_WIKI_PATH")})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "memport-tui: open memory at", root, ":", err)
 		os.Exit(1)

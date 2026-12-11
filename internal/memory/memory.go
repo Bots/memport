@@ -30,6 +30,15 @@ type Options struct {
 	OllamaURL   string              // defaults to http://localhost:11434
 	OllamaModel string              // defaults to embeddings.DefaultOllamaModel
 	Embedder    embeddings.Embedder // overrides Ollama auto-detect entirely (mainly for tests)
+
+	// WikiPath, if set, points the wiki tier at an existing directory
+	// (e.g. a real Obsidian vault) instead of <root>/wiki. Lets facts.db
+	// and vectors.db stay under the normal memport root while wiki pages
+	// land directly where you actually read them. Non-destructive: if
+	// the target already has its own SCHEMA.md/index.md/log.md (e.g. an
+	// existing Karpathy-convention vault), those are reused as-is, not
+	// overwritten.
+	WikiPath string
 }
 
 type PortableMemory struct {
@@ -80,7 +89,19 @@ func Open(root string, opts Options) (*PortableMemory, error) {
 		st.Close()
 		return nil, fmt.Errorf("memory: vector store: %w", err)
 	}
-	wk, err := wiki.Open(filepath.Join(root, "wiki"), domain)
+	wikiPath := opts.WikiPath
+	if wikiPath != "" {
+		expanded, err := expandRoot(wikiPath)
+		if err != nil {
+			st.Close()
+			vs.Close()
+			return nil, err
+		}
+		wikiPath = expanded
+	} else {
+		wikiPath = filepath.Join(root, "wiki")
+	}
+	wk, err := wiki.Open(wikiPath, domain)
 	if err != nil {
 		st.Close()
 		vs.Close()
