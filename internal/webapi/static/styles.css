@@ -10,3 +10,7 @@ table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
 th, td { text-align: left; padding: 0.25rem 0.75rem; border-bottom: 1px solid #ccc; }
 .error { color: #b00020; }
 .card { border: 1px solid #ccc; padding: 1rem; margin: 1rem 0; }
+.pill { display: inline-block; font-size: 0.75rem; padding: 0.1rem 0.5rem; border: 1px solid #999; border-radius: 1rem; }
+.pill-low { color: #777; }
+.pill-medium { color: #8a6d00; border-color: #8a6d00; }
+.pill-high { color: #000; background: #f2c100; border-color: #f2c100; }

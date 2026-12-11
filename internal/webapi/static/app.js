@@ -3,12 +3,15 @@
 // and fetch(), same spirit as the rest of memport.
 
 const app = document.getElementById("app");
+let wikiPagesCache = [];
 
 const routes = {
   "#/": renderDashboard,
   "#/recall": renderRecall,
   "#/remember": renderRemember,
   "#/facts": renderFacts,
+  "#/wiki": renderWikiList,
+  "#/review": renderReview,
 };
 
 function nav() {
@@ -17,6 +20,8 @@ function nav() {
     <a href="#/recall">Recall</a>
     <a href="#/remember">Remember</a>
     <a href="#/facts">Facts</a>
+    <a href="#/wiki">Wiki</a>
+    <a href="#/review">Review</a>
   </nav><hr>`;
 }
 
@@ -169,8 +174,136 @@ async function renderFacts() {
   load();
 }
 
+function confidencePill(c) {
+  if (!c) return "";
+  return `<span class="pill pill-${escapeHtml(c)}">${escapeHtml(c)}</span>`;
+}
+
+async function renderWikiList() {
+  app.innerHTML = nav() + "<h1>Wiki</h1><p>loading...</p>";
+  try {
+    const pages = await api("/api/wiki/pages");
+    wikiPagesCache = pages;
+    if (!pages.length) {
+      app.innerHTML = nav() + "<h1>Wiki</h1><p>no wiki pages yet.</p>";
+      return;
+    }
+    const byCategory = {};
+    for (const p of pages) {
+      (byCategory[p.category] = byCategory[p.category] || []).push(p);
+    }
+    const sections = Object.keys(byCategory).sort().map((cat) => {
+      const items = byCategory[cat].map((p) => `<li>
+        <a href="#/wiki/${encodeURIComponent(p.category)}/${encodeURIComponent(p.slug)}">${escapeHtml(p.title || p.slug)}</a>
+        ${confidencePill(p.confidence)}
+      </li>`).join("");
+      return `<h3>${escapeHtml(cat)}</h3><ul>${items}</ul>`;
+    }).join("");
+    app.innerHTML = nav() + `<h1>Wiki</h1>${sections}`;
+  } catch (e) {
+    app.innerHTML = nav() + `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+// Minimal markdown: headers, bold, [[wikilinks]] resolved against
+// wikiPagesCache, paragraphs. Not a full renderer -- memport's wiki
+// pages are plain, mechanically-generated markdown, not arbitrary
+// documents, so this covers what actually shows up in one.
+function renderMarkdownBody(raw, linkIndex) {
+  let text = escapeHtml(raw || "");
+  text = text.replace(/^### (.*)$/gm, "<h3>$1</h3>");
+  text = text.replace(/^## (.*)$/gm, "<h2>$1</h2>");
+  text = text.replace(/^# (.*)$/gm, "<h1>$1</h1>");
+  text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, slug, label) => {
+    slug = slug.trim();
+    const display = (label || slug).trim();
+    const target = linkIndex[slug];
+    if (target) {
+      return `<a href="#/wiki/${encodeURIComponent(target.category)}/${encodeURIComponent(target.slug)}">${display}</a>`;
+    }
+    return `<span title="page not found in wiki index">[[${display}]]</span>`;
+  });
+  return text.split(/\n\n+/).map((block) => {
+    block = block.trim();
+    if (!block) return "";
+    if (block.startsWith("<h")) return block;
+    return `<p>${block.replace(/\n/g, "<br>")}</p>`;
+  }).join("\n");
+}
+
+async function renderWikiDetail(category, slug) {
+  app.innerHTML = nav() + "<h1>Wiki</h1><p>loading...</p>";
+  try {
+    if (!wikiPagesCache.length) wikiPagesCache = await api("/api/wiki/pages");
+    const linkIndex = {};
+    for (const p of wikiPagesCache) linkIndex[p.slug] = { category: p.category, slug: p.slug };
+
+    const page = await api(`/api/wiki/pages/${encodeURIComponent(category)}/${encodeURIComponent(slug)}`);
+    const rendered = renderMarkdownBody(page.body, linkIndex);
+    app.innerHTML = nav() + `
+      <p><a href="#/wiki">&larr; back to wiki</a></p>
+      <h1>${escapeHtml(page.title || slug)} ${confidencePill(page.confidence)}</h1>
+      <p>tags: ${escapeHtml((page.tags || []).join(", ") || "none")}</p>
+      <div class="card">${rendered}</div>
+      <details><summary>raw markdown</summary><pre>${escapeHtml(page.body)}</pre></details>`;
+  } catch (e) {
+    app.innerHTML = nav() + `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+async function renderReview() {
+  app.innerHTML = nav() + "<h1>Review</h1><p>loading...</p>";
+  await loadReview();
+}
+
+async function loadReview() {
+  try {
+    const pending = await api("/api/wiki/review");
+    if (!pending.length) {
+      app.innerHTML = nav() + "<h1>Review</h1><p>nothing waiting on review.</p>";
+      return;
+    }
+    const cards = pending.map((p) => `
+      <div class="card">
+        <h3>${escapeHtml(p.Title || p.Slug)} ${confidencePill(p.Confidence)}</h3>
+        <p>
+          <a href="#/wiki/${encodeURIComponent(p.Category)}/${encodeURIComponent(p.Slug)}">${escapeHtml(p.Category)}/${escapeHtml(p.Slug)}</a>
+          -- ${p.AgeDays} day(s) old
+        </p>
+        <button class="confirm-btn" data-category="${escapeHtml(p.Category)}" data-slug="${escapeHtml(p.Slug)}">Confirm</button>
+      </div>`).join("");
+    app.innerHTML = nav() + `<h1>Review</h1><p>${pending.length} page(s) still auto-filed, waiting on a human.</p>${cards}`;
+    document.querySelectorAll(".confirm-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "confirming...";
+        try {
+          await api("/api/wiki/confirm", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category: btn.dataset.category, slug: btn.dataset.slug }),
+          });
+          loadReview();
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = "Confirm (failed, retry)";
+        }
+      });
+    });
+  } catch (e) {
+    app.innerHTML = nav() + `<p class="error">${escapeHtml(e.message)}</p>`;
+  }
+}
+
 function route() {
-  const render = routes[location.hash] || routes["#/"];
+  const hash = location.hash || "#/";
+  const detailMatch = hash.match(/^#\/wiki\/([^/]+)\/([^/]+)$/);
+  if (detailMatch) {
+    renderWikiDetail(decodeURIComponent(detailMatch[1]), decodeURIComponent(detailMatch[2]));
+    return;
+  }
+  const render = routes[hash] || routes["#/"];
   render();
 }
 
