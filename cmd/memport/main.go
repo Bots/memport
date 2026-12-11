@@ -51,6 +51,43 @@ func fail(err error) {
 	os.Exit(1)
 }
 
+// parseFlags reorders args so flags work regardless of position before
+// handing them to fs.Parse. flag.FlagSet.Parse stops at the first
+// non-flag token by design (so `go test ./... -v` passes -v to the
+// test binary, not go test itself) -- but for a CLI where the natural
+// phrasing is `memport remember "<text>" --root PATH`, that means a
+// trailing --root is silently never parsed and the default root is
+// used instead, with no error. Define every flag on fs FIRST, then
+// call parseFlags, never fs.Parse directly.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	var flagsOut, positional []string
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			positional = append(positional, tok)
+			continue
+		}
+		name := strings.TrimLeft(tok, "-")
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			flagsOut = append(flagsOut, tok) // --name=value: self-contained, no lookahead needed
+			continue
+		}
+		isBool := false
+		if fl := fs.Lookup(name); fl != nil {
+			if bv, ok := fl.Value.(interface{ IsBoolFlag() bool }); ok {
+				isBool = bv.IsBoolFlag()
+			}
+		}
+		if isBool || i+1 >= len(args) {
+			flagsOut = append(flagsOut, tok)
+			continue
+		}
+		flagsOut = append(flagsOut, tok, args[i+1])
+		i++
+	}
+	return fs.Parse(append(flagsOut, positional...))
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		printUsage()
@@ -66,7 +103,7 @@ func main() {
 		entity := fs.String("entity", "self", "who/what this is about")
 		source := fs.String("source", "cli", "label for where this came from")
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
-		fs.Parse(rest)
+		parseFlags(fs, rest)
 		if fs.NArg() < 1 {
 			fail(fmt.Errorf("usage: memport remember \"<text>\""))
 		}
@@ -76,7 +113,7 @@ func main() {
 		fs := flag.NewFlagSet("recall", flag.ExitOnError)
 		topK := fs.Int("top-k", 5, "max matches per tier")
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
-		fs.Parse(rest)
+		parseFlags(fs, rest)
 		if fs.NArg() < 1 {
 			fail(fmt.Errorf("usage: memport recall \"<query>\""))
 		}
@@ -90,7 +127,7 @@ func main() {
 		case "set":
 			fs := flag.NewFlagSet("fact set", flag.ExitOnError)
 			rootArg := fs.String("root", defaultRoot(), "memory root dir")
-			fs.Parse(rest[1:])
+			parseFlags(fs, rest[1:])
 			if fs.NArg() < 3 {
 				fail(fmt.Errorf("usage: memport fact set <entity> <key> <value>"))
 			}
@@ -98,7 +135,7 @@ func main() {
 		case "get":
 			fs := flag.NewFlagSet("fact get", flag.ExitOnError)
 			rootArg := fs.String("root", defaultRoot(), "memory root dir")
-			fs.Parse(rest[1:])
+			parseFlags(fs, rest[1:])
 			if fs.NArg() < 2 {
 				fail(fmt.Errorf("usage: memport fact get <entity> <key>"))
 			}
@@ -110,13 +147,13 @@ func main() {
 	case "stats":
 		fs := flag.NewFlagSet("stats", flag.ExitOnError)
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
-		fs.Parse(rest)
+		parseFlags(fs, rest)
 		cmdStats(*rootArg)
 
 	case "export":
 		fs := flag.NewFlagSet("export", flag.ExitOnError)
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
-		fs.Parse(rest)
+		parseFlags(fs, rest)
 		if fs.NArg() < 1 {
 			fail(fmt.Errorf("usage: memport export <path>"))
 		}
@@ -125,7 +162,7 @@ func main() {
 	case "review":
 		fs := flag.NewFlagSet("review", flag.ExitOnError)
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
-		fs.Parse(rest)
+		parseFlags(fs, rest)
 		cmdReview(*rootArg)
 
 	case "curate":
@@ -134,13 +171,13 @@ func main() {
 		model := fs.String("model", "llama3.2:1b", "Ollama chat model to review with")
 		ollamaURL := fs.String("ollama-url", "", "Ollama base URL (default http://localhost:11434)")
 		dryRun := fs.Bool("dry-run", false, "report decisions without applying them")
-		fs.Parse(rest)
+		parseFlags(fs, rest)
 		cmdCurate(*rootArg, *ollamaURL, *model, *dryRun)
 
 	case "confirm":
 		fs := flag.NewFlagSet("confirm", flag.ExitOnError)
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
-		fs.Parse(rest)
+		parseFlags(fs, rest)
 		if fs.NArg() < 1 {
 			fail(fmt.Errorf("usage: memport confirm <category>/<slug>"))
 		}
