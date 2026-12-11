@@ -1,6 +1,7 @@
-// memport-web frontend, phase 1: plain, unstyled, proving the API
-// loop end to end. No framework, no build step -- hand-written DOM
-// and fetch(), same spirit as the rest of memport.
+// memport-web frontend. No framework, no build step -- hand-written
+// DOM and fetch(), same spirit as the rest of memport. The sidebar
+// shell lives in index.html and is never re-rendered; each route
+// only owns #app.
 
 const app = document.getElementById("app");
 let wikiPagesCache = [];
@@ -13,17 +14,6 @@ const routes = {
   "#/wiki": renderWikiList,
   "#/review": renderReview,
 };
-
-function nav() {
-  return `<nav>
-    <a href="#/">Dashboard</a>
-    <a href="#/recall">Recall</a>
-    <a href="#/remember">Remember</a>
-    <a href="#/facts">Facts</a>
-    <a href="#/wiki">Wiki</a>
-    <a href="#/review">Review</a>
-  </nav><hr>`;
-}
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -38,38 +28,79 @@ function escapeHtml(s) {
   }[c]));
 }
 
-async function renderDashboard() {
-  app.innerHTML = nav() + "<h1>memport</h1><p>loading stats...</p>";
+function confidencePill(c) {
+  if (!c) return "";
+  return `<span class="pill pill-${escapeHtml(c)}">${escapeHtml(c)}</span>`;
+}
+
+async function loadSidebarFooter() {
+  const footer = document.getElementById("sidebar-footer");
   try {
     const s = await api("/api/stats");
-    app.innerHTML = nav() + `
-      <h1>memport</h1>
-      <div class="card">
-        <p><strong>root:</strong> ${escapeHtml(s.root)}</p>
-        <p><strong>embedder:</strong> ${escapeHtml(s.embedder)}</p>
-        <p><strong>facts:</strong> ${s.facts} (entities: ${escapeHtml((s.entities || []).join(", ") || "none")})</p>
-        <p><strong>vector chunks:</strong> ${s.vector_chunks} (sources: ${escapeHtml((s.vector_sources || []).join(", ") || "none")})</p>
-        <p><strong>wiki pages:</strong> ${s.wiki_pages}</p>
-        ${s.stale_model_chunks ? `<p class="error">${s.stale_model_chunks} chunk(s) embedded with a different model than the one active now</p>` : ""}
-      </div>`;
+    footer.innerHTML = `
+      <div class="embedder">${escapeHtml(s.embedder)}</div>
+      <div>${escapeHtml(s.root)}</div>`;
   } catch (e) {
-    app.innerHTML = nav() + `<p class="error">${escapeHtml(e.message)}</p>`;
+    footer.innerHTML = `<span class="error">${escapeHtml(e.message)}</span>`;
+  }
+}
+
+function setActiveNav(hash) {
+  const base = hash.startsWith("#/wiki") ? "#/wiki" : hash;
+  document.querySelectorAll("#nav a").forEach((a) => {
+    a.classList.toggle("active", a.dataset.route === base);
+  });
+}
+
+async function renderDashboard() {
+  app.innerHTML = "<h1>Dashboard</h1><p class=\"muted\">loading stats...</p>";
+  try {
+    const s = await api("/api/stats");
+    app.innerHTML = `
+      <h1>Dashboard</h1>
+      <div class="stat-grid">
+        <div class="stat">
+          <div class="label">Facts</div>
+          <div class="value">${s.facts}</div>
+          <div class="sub">${escapeHtml((s.entities || []).join(", ") || "no entities yet")}</div>
+        </div>
+        <div class="stat">
+          <div class="label">Vector chunks</div>
+          <div class="value">${s.vector_chunks}</div>
+          <div class="sub">${escapeHtml((s.vector_sources || []).join(", ") || "no sources yet")}</div>
+        </div>
+        <div class="stat">
+          <div class="label">Wiki pages</div>
+          <div class="value">${s.wiki_pages}</div>
+          <div class="sub"><a href="#/wiki">browse &rarr;</a></div>
+        </div>
+        <div class="stat">
+          <div class="label">Embedder</div>
+          <div class="value" style="font-size:1rem">${escapeHtml(s.embedder)}</div>
+          <div class="sub">${s.stale_model_chunks ? `<span class="error">${s.stale_model_chunks} stale chunk(s)</span>` : "up to date"}</div>
+        </div>
+      </div>
+      <p class="muted mono" style="margin-top:1.5rem">root: ${escapeHtml(s.root)}</p>`;
+  } catch (e) {
+    app.innerHTML = `<h1>Dashboard</h1><p class="error">${escapeHtml(e.message)}</p>`;
   }
 }
 
 async function renderRecall() {
-  app.innerHTML = nav() + `
+  app.innerHTML = `
     <h1>Recall</h1>
     <form id="recall-form">
-      <input name="q" placeholder="what do you want to recall?" size="50" required>
-      <button type="submit">Search</button>
+      <div class="field-row">
+        <input name="q" placeholder="what do you want to recall?" size="48" required>
+        <button type="submit">Search</button>
+      </div>
     </form>
     <div id="recall-results"></div>`;
   document.getElementById("recall-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const q = new FormData(ev.target).get("q");
     const out = document.getElementById("recall-results");
-    out.innerHTML = "<p>searching...</p>";
+    out.innerHTML = "<p class=\"muted\">searching...</p>";
     try {
       const r = await api("/api/recall?q=" + encodeURIComponent(q));
       out.innerHTML = renderRecallResult(r);
@@ -80,10 +111,10 @@ async function renderRecall() {
 }
 
 function renderRecallResult(r) {
-  const facts = (r.Facts || []).map(f => `<li>${escapeHtml(f.Entity)}.${escapeHtml(f.Key)} = ${escapeHtml(f.Value)}</li>`).join("");
-  const hits = (r.VectorHits || []).map(h => `<li>(${h.Score.toFixed(2)}) ${escapeHtml(h.Text)}</li>`).join("");
-  const wiki = (r.WikiMatches || []).map(w => `<li>[${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}] ${escapeHtml(w.Line)}</li>`).join("");
-  if (!facts && !hits && !wiki) return "<p>(nothing found)</p>";
+  const facts = (r.Facts || []).map(f => `<li class="mono">${escapeHtml(f.Entity)}.${escapeHtml(f.Key)} = ${escapeHtml(f.Value)}</li>`).join("");
+  const hits = (r.VectorHits || []).map(h => `<li><span class="mono muted">(${h.Score.toFixed(2)})</span> ${escapeHtml(h.Text)}</li>`).join("");
+  const wiki = (r.WikiMatches || []).map(w => `<li><a href="#/wiki/${encodeURIComponent(w.Category)}/${encodeURIComponent(w.Slug)}" class="mono">${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}</a> -- ${escapeHtml(w.Line)}</li>`).join("");
+  if (!facts && !hits && !wiki) return "<p class=\"muted\">(nothing found)</p>";
   return `
     ${facts ? `<div class="card"><h3>Known facts</h3><ul>${facts}</ul></div>` : ""}
     ${hits ? `<div class="card"><h3>Related memories</h3><ul>${hits}</ul></div>` : ""}
@@ -91,19 +122,21 @@ function renderRecallResult(r) {
 }
 
 async function renderRemember() {
-  app.innerHTML = nav() + `
+  app.innerHTML = `
     <h1>Remember</h1>
     <form id="remember-form">
-      <p><textarea name="text" rows="4" cols="60" placeholder="what do you want to remember?" required></textarea></p>
-      <p>entity: <input name="entity" placeholder="self" size="20"></p>
-      <button type="submit">Remember</button>
+      <p><textarea name="text" rows="4" cols="56" placeholder="what do you want to remember?" required></textarea></p>
+      <div class="field-row">
+        <input name="entity" placeholder="entity (defaults to self)" size="24">
+        <button type="submit">Remember</button>
+      </div>
     </form>
     <div id="remember-result"></div>`;
   document.getElementById("remember-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const data = new FormData(ev.target);
     const out = document.getElementById("remember-result");
-    out.innerHTML = "<p>storing...</p>";
+    out.innerHTML = "<p class=\"muted\">storing...</p>";
     try {
       const r = await api("/api/remember", {
         method: "POST",
@@ -112,9 +145,9 @@ async function renderRemember() {
       });
       out.innerHTML = `<div class="card">
         <p><strong>stored:</strong> ${r.stored}</p>
-        ${r.facts_written && r.facts_written.length ? `<p>facts written: ${r.facts_written.map(escapeHtml).join(", ")}</p>` : ""}
-        <p>vector chunks embedded: ${r.vector_chunks}</p>
-        ${r.wiki_suggested ? `<p>wiki page suggested: ${escapeHtml(r.wiki_title_hint || "(untitled)")} (confidence: low, needs review)</p>` : ""}
+        ${r.facts_written && r.facts_written.length ? `<p class="mono">facts written: ${r.facts_written.map(escapeHtml).join(", ")}</p>` : ""}
+        <p class="muted">vector chunks embedded: ${r.vector_chunks}</p>
+        ${r.wiki_suggested ? `<p>${confidencePill("low")} wiki page suggested: ${escapeHtml(r.wiki_title_hint || "(untitled)")}, needs review</p>` : ""}
       </div>`;
       ev.target.reset();
     } catch (e) {
@@ -124,27 +157,31 @@ async function renderRemember() {
 }
 
 async function renderFacts() {
-  app.innerHTML = nav() + `
+  app.innerHTML = `
     <h1>Facts</h1>
     <form id="facts-filter">
-      <input name="entity" placeholder="filter by entity (optional)" size="20">
-      <button type="submit">Filter</button>
+      <div class="field-row">
+        <input name="entity" placeholder="filter by entity (optional)" size="20">
+        <button type="submit" class="secondary">Filter</button>
+      </div>
     </form>
     <form id="facts-add">
-      <input name="entity" placeholder="entity" size="12" required>
-      <input name="key" placeholder="key" size="16" required>
-      <input name="value" placeholder="value" size="20" required>
-      <button type="submit">Set</button>
+      <div class="field-row">
+        <input name="entity" placeholder="entity" size="12" required>
+        <input name="key" placeholder="key" size="16" required>
+        <input name="value" placeholder="value" size="20" required>
+        <button type="submit">Set</button>
+      </div>
     </form>
-    <div id="facts-table">loading...</div>`;
+    <div id="facts-table" class="muted">loading...</div>`;
 
   async function load(entity) {
     const table = document.getElementById("facts-table");
     try {
       const path = "/api/facts" + (entity ? "?entity=" + encodeURIComponent(entity) : "");
       const facts = await api(path);
-      if (!facts.length) { table.innerHTML = "<p>no facts yet.</p>"; return; }
-      const rows = facts.map(f => `<tr><td>${escapeHtml(f.Entity)}</td><td>${escapeHtml(f.Key)}</td><td>${escapeHtml(f.Value)}</td><td>${escapeHtml(f.Source)}</td></tr>`).join("");
+      if (!facts.length) { table.innerHTML = "<p class=\"muted\">no facts yet.</p>"; return; }
+      const rows = facts.map(f => `<tr><td>${escapeHtml(f.Entity)}</td><td>${escapeHtml(f.Key)}</td><td>${escapeHtml(f.Value)}</td><td class="muted">${escapeHtml(f.Source)}</td></tr>`).join("");
       table.innerHTML = `<table><tr><th>entity</th><th>key</th><th>value</th><th>source</th></tr>${rows}</table>`;
     } catch (e) {
       table.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
@@ -174,18 +211,13 @@ async function renderFacts() {
   load();
 }
 
-function confidencePill(c) {
-  if (!c) return "";
-  return `<span class="pill pill-${escapeHtml(c)}">${escapeHtml(c)}</span>`;
-}
-
 async function renderWikiList() {
-  app.innerHTML = nav() + "<h1>Wiki</h1><p>loading...</p>";
+  app.innerHTML = "<h1>Wiki</h1><p class=\"muted\">loading...</p>";
   try {
     const pages = await api("/api/wiki/pages");
     wikiPagesCache = pages;
     if (!pages.length) {
-      app.innerHTML = nav() + "<h1>Wiki</h1><p>no wiki pages yet.</p>";
+      app.innerHTML = "<h1>Wiki</h1><p class=\"muted\">no wiki pages yet.</p>";
       return;
     }
     const byCategory = {};
@@ -199,9 +231,9 @@ async function renderWikiList() {
       </li>`).join("");
       return `<h3>${escapeHtml(cat)}</h3><ul>${items}</ul>`;
     }).join("");
-    app.innerHTML = nav() + `<h1>Wiki</h1>${sections}`;
+    app.innerHTML = `<h1>Wiki</h1>${sections}`;
   } catch (e) {
-    app.innerHTML = nav() + `<p class="error">${escapeHtml(e.message)}</p>`;
+    app.innerHTML = `<h1>Wiki</h1><p class="error">${escapeHtml(e.message)}</p>`;
   }
 }
 
@@ -233,7 +265,7 @@ function renderMarkdownBody(raw, linkIndex) {
 }
 
 async function renderWikiDetail(category, slug) {
-  app.innerHTML = nav() + "<h1>Wiki</h1><p>loading...</p>";
+  app.innerHTML = "<h1>Wiki</h1><p class=\"muted\">loading...</p>";
   try {
     if (!wikiPagesCache.length) wikiPagesCache = await api("/api/wiki/pages");
     const linkIndex = {};
@@ -241,19 +273,19 @@ async function renderWikiDetail(category, slug) {
 
     const page = await api(`/api/wiki/pages/${encodeURIComponent(category)}/${encodeURIComponent(slug)}`);
     const rendered = renderMarkdownBody(page.body, linkIndex);
-    app.innerHTML = nav() + `
-      <p><a href="#/wiki">&larr; back to wiki</a></p>
+    app.innerHTML = `
+      <a href="#/wiki" class="back-link">&larr; back to wiki</a>
       <h1>${escapeHtml(page.title || slug)} ${confidencePill(page.confidence)}</h1>
-      <p>tags: ${escapeHtml((page.tags || []).join(", ") || "none")}</p>
-      <div class="card">${rendered}</div>
+      <p class="muted mono">tags: ${escapeHtml((page.tags || []).join(", ") || "none")}</p>
+      <div class="card page-body">${rendered}</div>
       <details><summary>raw markdown</summary><pre>${escapeHtml(page.body)}</pre></details>`;
   } catch (e) {
-    app.innerHTML = nav() + `<p class="error">${escapeHtml(e.message)}</p>`;
+    app.innerHTML = `<h1>Wiki</h1><p class="error">${escapeHtml(e.message)}</p>`;
   }
 }
 
 async function renderReview() {
-  app.innerHTML = nav() + "<h1>Review</h1><p>loading...</p>";
+  app.innerHTML = "<h1>Review</h1><p class=\"muted\">loading...</p>";
   await loadReview();
 }
 
@@ -261,19 +293,19 @@ async function loadReview() {
   try {
     const pending = await api("/api/wiki/review");
     if (!pending.length) {
-      app.innerHTML = nav() + "<h1>Review</h1><p>nothing waiting on review.</p>";
+      app.innerHTML = "<h1>Review</h1><p class=\"muted\">nothing waiting on review.</p>";
       return;
     }
     const cards = pending.map((p) => `
       <div class="card">
         <h3>${escapeHtml(p.Title || p.Slug)} ${confidencePill(p.Confidence)}</h3>
-        <p>
+        <p class="muted mono">
           <a href="#/wiki/${encodeURIComponent(p.Category)}/${encodeURIComponent(p.Slug)}">${escapeHtml(p.Category)}/${escapeHtml(p.Slug)}</a>
           -- ${p.AgeDays} day(s) old
         </p>
         <button class="confirm-btn" data-category="${escapeHtml(p.Category)}" data-slug="${escapeHtml(p.Slug)}">Confirm</button>
       </div>`).join("");
-    app.innerHTML = nav() + `<h1>Review</h1><p>${pending.length} page(s) still auto-filed, waiting on a human.</p>${cards}`;
+    app.innerHTML = `<h1>Review</h1><p class="muted">${pending.length} page(s) still auto-filed, waiting on a human.</p>${cards}`;
     document.querySelectorAll(".confirm-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         btn.disabled = true;
@@ -292,12 +324,13 @@ async function loadReview() {
       });
     });
   } catch (e) {
-    app.innerHTML = nav() + `<p class="error">${escapeHtml(e.message)}</p>`;
+    app.innerHTML = `<h1>Review</h1><p class="error">${escapeHtml(e.message)}</p>`;
   }
 }
 
 function route() {
   const hash = location.hash || "#/";
+  setActiveNav(hash);
   const detailMatch = hash.match(/^#\/wiki\/([^/]+)\/([^/]+)$/);
   if (detailMatch) {
     renderWikiDetail(decodeURIComponent(detailMatch[1]), decodeURIComponent(detailMatch[2]));
@@ -308,6 +341,9 @@ function route() {
 }
 
 window.addEventListener("hashchange", route);
-window.addEventListener("DOMContentLoaded", route);
+window.addEventListener("DOMContentLoaded", () => {
+  loadSidebarFooter();
+  route();
+});
 if (!location.hash) location.hash = "#/";
 route();
