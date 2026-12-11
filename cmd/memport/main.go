@@ -4,6 +4,9 @@
 //	memport recall "what is my favorite editor"
 //	memport fact set self timezone MST
 //	memport fact get self timezone
+//	memport review
+//	memport curate
+//	memport confirm queries/some-page-slug
 //	memport stats
 //	memport export backup.json
 package main
@@ -13,7 +16,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
+	"github.com/Bots/memport/internal/curator"
 	"github.com/Bots/memport/internal/memory"
 )
 
@@ -24,8 +30,20 @@ func defaultRoot() string {
 	return "~/.memport"
 }
 
+func defaultWikiThreshold() int {
+	if v := os.Getenv("MEMPORT_WIKI_THRESHOLD"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0 // Options.WikiThreshold <= 0 means "use router.DefaultWikiLengthThreshold"
+}
+
 func openMem(root string) (*memory.PortableMemory, error) {
-	return memory.Open(root, memory.Options{WikiPath: os.Getenv("MEMPORT_WIKI_PATH")})
+	return memory.Open(root, memory.Options{
+		WikiPath:      os.Getenv("MEMPORT_WIKI_PATH"),
+		WikiThreshold: defaultWikiThreshold(),
+	})
 }
 
 func fail(err error) {
@@ -104,6 +122,30 @@ func main() {
 		}
 		cmdExport(*rootArg, fs.Arg(0))
 
+	case "review":
+		fs := flag.NewFlagSet("review", flag.ExitOnError)
+		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		fs.Parse(rest)
+		cmdReview(*rootArg)
+
+	case "curate":
+		fs := flag.NewFlagSet("curate", flag.ExitOnError)
+		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		model := fs.String("model", "llama3.2:1b", "Ollama chat model to review with")
+		ollamaURL := fs.String("ollama-url", "", "Ollama base URL (default http://localhost:11434)")
+		dryRun := fs.Bool("dry-run", false, "report decisions without applying them")
+		fs.Parse(rest)
+		cmdCurate(*rootArg, *ollamaURL, *model, *dryRun)
+
+	case "confirm":
+		fs := flag.NewFlagSet("confirm", flag.ExitOnError)
+		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		fs.Parse(rest)
+		if fs.NArg() < 1 {
+			fail(fmt.Errorf("usage: memport confirm <category>/<slug>"))
+		}
+		cmdConfirm(*rootArg, fs.Arg(0))
+
 	case "-h", "--help", "help":
 		printUsage()
 
@@ -122,12 +164,24 @@ usage:
   memport recall "<query>" [--top-k N] [--root PATH]
   memport fact set <entity> <key> <value> [--root PATH]
   memport fact get <entity> <key> [--root PATH]
+  memport review [--root PATH]
+  memport curate [--model NAME] [--ollama-url URL] [--dry-run] [--root PATH]
+  memport confirm <category>/<slug> [--root PATH]
   memport stats [--root PATH]
   memport export <path> [--root PATH]
 
 root defaults to $MEMPORT_HOME or ~/.memport
 set $MEMPORT_WIKI_PATH to point the wiki tier at an existing directory
-(e.g. a real Obsidian vault) instead of <root>/wiki`)
+(e.g. a real Obsidian vault) instead of <root>/wiki
+set $MEMPORT_WIKI_THRESHOLD to override the character-count cutoff for
+flagging a note as wiki-worthy (default 280, a guess not a measurement)
+
+review/curate/confirm: auto-filed wiki pages start at confidence: low and
+sit flagged until something looks at them. review lists them. curate runs
+a local Ollama chat model (needs it pulled: ollama pull llama3.2:1b) over
+each one and promotes/merges/discards/keeps it -- this raises confidence
+to at most "medium", never "high". confirm is the human-only path to
+"high" confidence.`)
 }
 
 func cmdRemember(root, text, entity, source string) {
@@ -262,4 +316,61 @@ func printJSON(v any) {
 		fail(err)
 	}
 	fmt.Println(string(data))
+}
+
+func cmdReview(root string) {
+	mem, err := openMem(root)
+	if err != nil {
+		fail(err)
+	}
+	defer mem.Close()
+	pending, err := mem.Review()
+	if err != nil {
+		fail(err)
+	}
+	if len(pending) == 0 {
+		fmt.Println("nothing waiting for review")
+		return
+	}
+	for _, p := range pending {
+		conf := p.Confidence
+		if conf == "" {
+			conf = "(none)"
+		}
+		fmt.Printf("%s/%s  confidence=%s  age=%dd  %q\n", p.Category, p.Slug, conf, p.AgeDays, p.Title)
+	}
+}
+
+func cmdCurate(root, ollamaURL, model string, dryRun bool) {
+	mem, err := openMem(root)
+	if err != nil {
+		fail(err)
+	}
+	defer mem.Close()
+	chat := curator.NewChatClient(ollamaURL, model)
+	outcomes, err := mem.Curate(chat, dryRun)
+	if err != nil {
+		fail(err)
+	}
+	if len(outcomes) == 0 {
+		fmt.Println("nothing waiting for review")
+		return
+	}
+	printJSON(outcomes)
+}
+
+func cmdConfirm(root, target string) {
+	parts := strings.SplitN(target, "/", 2)
+	if len(parts) != 2 {
+		fail(fmt.Errorf("usage: memport confirm <category>/<slug>, got %q", target))
+	}
+	mem, err := openMem(root)
+	if err != nil {
+		fail(err)
+	}
+	defer mem.Close()
+	if err := mem.Confirm(parts[0], parts[1]); err != nil {
+		fail(err)
+	}
+	fmt.Printf("confirmed: %s (confidence now high)\n", target)
 }
