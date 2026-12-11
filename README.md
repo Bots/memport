@@ -76,10 +76,30 @@ by then.
 go build -o bin/memport ./cmd/memport
 go build -o bin/memport-mcp ./cmd/memport-mcp
 go build -o bin/memport-tui ./cmd/memport-tui
+go build -o bin/memport-web ./cmd/memport-web
 
 # fully static, no cgo anywhere in the dependency tree:
 CGO_ENABLED=0 go build -o bin/memport ./cmd/memport
 ```
+
+## Web UI
+
+A local web frontend over the same `PortableMemory`, no logic
+duplicated between it and the CLI/TUI/MCP server -- each handler just
+calls the same methods. Binds to `127.0.0.1` only; this is a local
+tool, not a hosted service.
+
+```bash
+memport-web                        # root = ~/.memport, http://127.0.0.1:7417
+memport-web --root /path --addr 127.0.0.1:8080
+MEMPORT_HOME=/path memport-web
+```
+
+Phase 1 (current): dashboard/stats, recall, remember, and a facts
+browser, served as plain unstyled HTML/JS -- proving the API loop
+end to end. Wiki browsing/review and the real black-and-yellow visual
+design are tracked in `docs/web-frontend-plan.md`.
+
 
 ## TUI
 

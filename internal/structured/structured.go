@@ -127,6 +127,19 @@ func (s *Store) AllEntities() ([]string, error) {
 	return out, rows.Err()
 }
 
+// AllFacts returns every fact across every entity, ordered for a
+// stable listing (entity, then key). Used by callers (the web UI's
+// facts browser) that want the whole table rather than one entity's
+// slice via EntityFacts or an exact Get.
+func (s *Store) AllFacts() ([]Fact, error) {
+	rows, err := s.db.Query(`SELECT entity, key, value, source, updated FROM facts ORDER BY entity, key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanFacts(rows)
+}
+
 func (s *Store) Count() (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM facts`).Scan(&n)

@@ -1,0 +1,12 @@
+/* phase 1: no design pass yet, just enough to read without squinting.
+   the real black/yellow system lands in phase 3 (docs/web-frontend-plan.md). */
+body {
+  font-family: system-ui, sans-serif;
+  margin: 2rem;
+  max-width: 60rem;
+}
+nav a { margin-right: 1rem; }
+table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+th, td { text-align: left; padding: 0.25rem 0.75rem; border-bottom: 1px solid #ccc; }
+.error { color: #b00020; }
+.card { border: 1px solid #ccc; padding: 1rem; margin: 1rem 0; }
