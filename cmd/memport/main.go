@@ -25,7 +25,7 @@ func defaultRoot() string {
 }
 
 func openMem(root string) (*memory.PortableMemory, error) {
-	return memory.Open(root, memory.Options{})
+	return memory.Open(root, memory.Options{WikiPath: os.Getenv("MEMPORT_WIKI_PATH")})
 }
 
 func fail(err error) {
@@ -125,7 +125,9 @@ usage:
   memport stats [--root PATH]
   memport export <path> [--root PATH]
 
-root defaults to $MEMPORT_HOME or ~/.memport`)
+root defaults to $MEMPORT_HOME or ~/.memport
+set $MEMPORT_WIKI_PATH to point the wiki tier at an existing directory
+(e.g. a real Obsidian vault) instead of <root>/wiki`)
 }
 
 func cmdRemember(root, text, entity, source string) {

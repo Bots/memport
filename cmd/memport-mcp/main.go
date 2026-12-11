@@ -117,7 +117,7 @@ func main() {
 	}
 
 	var err error
-	mem, err = memory.Open(r, memory.Options{})
+	mem, err = memory.Open(r, memory.Options{WikiPath: os.Getenv("MEMPORT_WIKI_PATH")})
 	if err != nil {
 		log.Fatalf("memport-mcp: open memory at %s: %v", r, err)
 	}
