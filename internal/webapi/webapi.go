@@ -31,6 +31,10 @@ func NewMux(mem *memory.PortableMemory) *http.ServeMux {
 	mux.HandleFunc("GET /api/recall", h.Recall)
 	mux.HandleFunc("GET /api/facts", h.FactsList)
 	mux.HandleFunc("POST /api/facts", h.FactsSet)
+	mux.HandleFunc("GET /api/wiki/pages", h.WikiPages)
+	mux.HandleFunc("GET /api/wiki/pages/{category}/{slug}", h.WikiPageDetail)
+	mux.HandleFunc("GET /api/wiki/review", h.WikiReview)
+	mux.HandleFunc("POST /api/wiki/confirm", h.WikiConfirm)
 
 	mux.Handle("/", StaticHandler())
 	return mux
