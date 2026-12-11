@@ -135,6 +135,14 @@ func isValidCategory(cat string) bool {
 }
 
 func (s *Store) WritePage(title, body, category string, tags []string, source string) (string, error) {
+	return s.WritePageMeta(title, body, category, tags, source, nil)
+}
+
+// WritePageMeta is WritePage with extra frontmatter fields (confidence,
+// reviewed_by, reviewed_at, merged_from, ...) merged in verbatim. Keys
+// already covered by the fixed fields (title/created/updated/type/tags/
+// sources) are ignored if passed here.
+func (s *Store) WritePageMeta(title, body, category string, tags []string, source string, meta map[string]string) (string, error) {
 	if !isValidCategory(category) {
 		return "", fmt.Errorf("wiki: category must be one of %v, got %q", DefaultCategories, category)
 	}
@@ -167,6 +175,12 @@ func (s *Store) WritePage(title, body, category string, tags []string, source st
 	if source != "" {
 		fmt.Fprintf(&fm, "sources: [%s]\n", source)
 	}
+	for _, k := range sortedKeys(meta) {
+		if k == "title" || k == "created" || k == "updated" || k == "type" || k == "tags" || k == "sources" {
+			continue
+		}
+		fmt.Fprintf(&fm, "%s: %s\n", k, meta[k])
+	}
 	fm.WriteString("---\n\n")
 	fmt.Fprintf(&fm, "# %s\n\n%s\n", title, body)
 
@@ -187,6 +201,217 @@ func (s *Store) WritePage(title, body, category string, tags []string, source st
 		}
 	}
 	return pagePath, nil
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// Frontmatter is a page's parsed YAML header plus its body. Parsing
+// is a plain line-scanner, not a real YAML library -- the schema only
+// ever uses flat `key: value` pairs and one `tags: [a, b]` list, so a
+// full parser would be dependency weight for nothing.
+type Frontmatter struct {
+	Fields map[string]string
+	Tags   []string
+	Body   string
+}
+
+var frontmatterBlockRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---\n\n?(.*)$`)
+
+func ParseFrontmatter(raw string) Frontmatter {
+	fm := Frontmatter{Fields: map[string]string{}}
+	m := frontmatterBlockRe.FindStringSubmatch(raw)
+	if m == nil {
+		fm.Body = raw
+		return fm
+	}
+	header, body := m[1], m[2]
+	fm.Body = body
+	for _, line := range strings.Split(header, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		idx := strings.Index(line, ":")
+		if idx < 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:idx])
+		val := strings.TrimSpace(line[idx+1:])
+		if key == "tags" {
+			val = strings.Trim(val, "[]")
+			for _, t := range strings.Split(val, ",") {
+				t = strings.TrimSpace(t)
+				if t != "" {
+					fm.Tags = append(fm.Tags, t)
+				}
+			}
+			continue
+		}
+		fm.Fields[key] = val
+	}
+	return fm
+}
+
+// ReadFrontmatter reads and parses one page's frontmatter + body.
+func (s *Store) ReadFrontmatter(category, slug string) (Frontmatter, bool, error) {
+	raw, found, err := s.ReadPage(category, slug)
+	if err != nil || !found {
+		return Frontmatter{}, found, err
+	}
+	return ParseFrontmatter(raw), true, nil
+}
+
+func hasTag(tags []string, want string) bool {
+	for _, t := range tags {
+		if t == want {
+			return true
+		}
+	}
+	return false
+}
+
+// UnreviewedPage is one page still carrying the "auto-filed" tag --
+// written by Remember()'s wiki-worthiness heuristic, never looked at
+// since. Age is measured from its frontmatter `created` date.
+type UnreviewedPage struct {
+	Category   string
+	Slug       string
+	Title      string
+	Confidence string
+	Tags       []string
+	Created    string
+	AgeDays    int
+}
+
+// ListUnreviewed returns every page still tagged "auto-filed": the
+// queue a curation pass (human or agent) is meant to work through.
+// Promoting or confirming a page removes that tag, so a page drops
+// out of this list the moment something has actually looked at it.
+func (s *Store) ListUnreviewed() ([]UnreviewedPage, error) {
+	refs, err := s.ListPages()
+	if err != nil {
+		return nil, err
+	}
+	var out []UnreviewedPage
+	for _, p := range refs {
+		fm, found, err := s.ReadFrontmatter(p.Category, p.Slug)
+		if err != nil {
+			return nil, err
+		}
+		if !found || !hasTag(fm.Tags, "auto-filed") {
+			continue
+		}
+		age := 0
+		if created, perr := time.Parse("2006-01-02", fm.Fields["created"]); perr == nil {
+			age = int(time.Since(created).Hours() / 24)
+		}
+		out = append(out, UnreviewedPage{
+			Category:   p.Category,
+			Slug:       p.Slug,
+			Title:      fm.Fields["title"],
+			Confidence: fm.Fields["confidence"],
+			Tags:       fm.Tags,
+			Created:    fm.Fields["created"],
+			AgeDays:    age,
+		})
+	}
+	return out, nil
+}
+
+// UpdateFrontmatter rewrites a page's frontmatter in place: merges
+// fieldUpdates into the existing fields (empty value deletes that
+// key), replaces tags wholesale if newTags is non-nil, bumps
+// `updated`, and leaves the body untouched. Logs as "review" so the
+// action trail shows something actually happened to this page,
+// distinct from a content "update".
+func (s *Store) UpdateFrontmatter(category, slug string, fieldUpdates map[string]string, newTags []string) error {
+	fm, found, err := s.ReadFrontmatter(category, slug)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("wiki: no such page %s/%s", category, slug)
+	}
+	for k, v := range fieldUpdates {
+		if v == "" {
+			delete(fm.Fields, k)
+		} else {
+			fm.Fields[k] = v
+		}
+	}
+	tags := fm.Tags
+	if newTags != nil {
+		tags = newTags
+	}
+	title := fm.Fields["title"]
+	source := fm.Fields["sources"]
+	source = strings.Trim(source, "[]")
+	extra := map[string]string{}
+	for k, v := range fm.Fields {
+		extra[k] = v
+	}
+	if _, err := s.WritePageMeta(title, strings.TrimSpace(fm.Body), category, tags, source, extra); err != nil {
+		return err
+	}
+	return s.appendLog("review", title)
+}
+
+// AppendBody appends additional content to an existing page's body
+// (used when curation decides to merge a draft into it) and logs the
+// merge.
+func (s *Store) AppendBody(category, slug, addition string) error {
+	fm, found, err := s.ReadFrontmatter(category, slug)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("wiki: no such page %s/%s", category, slug)
+	}
+	newBody := strings.TrimRight(fm.Body, "\n") + "\n\n" + strings.TrimSpace(addition) + "\n"
+	title := fm.Fields["title"]
+	source := strings.Trim(fm.Fields["sources"], "[]")
+	extra := map[string]string{}
+	for k, v := range fm.Fields {
+		extra[k] = v
+	}
+	if _, err := s.WritePageMeta(title, newBody, category, fm.Tags, source, extra); err != nil {
+		return err
+	}
+	return s.appendLog("merge", title)
+}
+
+// DeletePage removes a page's file, strips its index.md entry, and
+// logs why -- curation discards are never silent, even though the
+// file is genuinely gone.
+func (s *Store) DeletePage(category, slug, reason string) error {
+	pagePath := filepath.Join(s.Path, category, slug+".md")
+	if !exists(pagePath) {
+		return fmt.Errorf("wiki: no such page %s/%s", category, slug)
+	}
+	if err := os.Remove(pagePath); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(s.indexPath)
+	if err == nil {
+		lineRe := regexp.MustCompile(`(?m)^- \[\[` + regexp.QuoteMeta(slug) + `\]\].*\n?`)
+		text := lineRe.ReplaceAllString(string(raw), "")
+		total := strings.Count(text, "- [[")
+		text = totalPagesRe.ReplaceAllString(text, fmt.Sprintf("Total pages: %d", total))
+		text = lastUpdatedRe.ReplaceAllString(text, "Last updated: "+time.Now().Format("2006-01-02"))
+		_ = os.WriteFile(s.indexPath, []byte(text), 0o644)
+	}
+	subject := slug
+	if reason != "" {
+		subject = fmt.Sprintf("%s (%s)", slug, reason)
+	}
+	return s.appendLog("discard", subject)
 }
 
 var sectionHeaderRe = regexp.MustCompile(`(?m)^## `)

@@ -1,0 +1,179 @@
+package wiki
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestWritePageMetaAndFrontmatterRoundtrip(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	meta := map[string]string{"confidence": "low"}
+	path, err := s.WritePageMeta("A draft note", "some body text", "queries", []string{"auto-filed"}, "unit-test", meta)
+	if err != nil {
+		t.Fatalf("WritePageMeta: %v", err)
+	}
+	if path == "" {
+		t.Fatal("expected non-empty path")
+	}
+
+	fm, found, err := s.ReadFrontmatter("queries", "a-draft-note")
+	if err != nil {
+		t.Fatalf("ReadFrontmatter: %v", err)
+	}
+	if !found {
+		t.Fatal("expected page to be found")
+	}
+	if fm.Fields["confidence"] != "low" {
+		t.Fatalf("confidence = %q, want low", fm.Fields["confidence"])
+	}
+	if !hasTag(fm.Tags, "auto-filed") {
+		t.Fatalf("expected auto-filed tag, got %v", fm.Tags)
+	}
+	if !strings.Contains(fm.Body, "some body text") {
+		t.Fatalf("body missing content: %q", fm.Body)
+	}
+}
+
+func TestListUnreviewedOnlyReturnsAutoFiled(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := s.WritePageMeta("Auto filed one", "body", "queries", []string{"auto-filed"}, "src", map[string]string{"confidence": "low"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := s.WritePageMeta("Human written one", "body", "concepts", []string{"human-confirmed"}, "src", map[string]string{"confidence": "high"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	unreviewed, err := s.ListUnreviewed()
+	if err != nil {
+		t.Fatalf("ListUnreviewed: %v", err)
+	}
+	if len(unreviewed) != 1 {
+		t.Fatalf("got %d unreviewed, want 1: %+v", len(unreviewed), unreviewed)
+	}
+	if unreviewed[0].Slug != "auto-filed-one" {
+		t.Fatalf("unexpected slug: %s", unreviewed[0].Slug)
+	}
+	if unreviewed[0].Confidence != "low" {
+		t.Fatalf("confidence = %q, want low", unreviewed[0].Confidence)
+	}
+}
+
+func TestUpdateFrontmatterPromotesConfidenceAndTags(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := s.WritePageMeta("Draft", "body text", "queries", []string{"auto-filed"}, "src", map[string]string{"confidence": "low"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	if err := s.UpdateFrontmatter("queries", "draft", map[string]string{"confidence": "medium"}, []string{"agent-reviewed"}); err != nil {
+		t.Fatalf("UpdateFrontmatter: %v", err)
+	}
+
+	fm, found, err := s.ReadFrontmatter("queries", "draft")
+	if err != nil || !found {
+		t.Fatalf("ReadFrontmatter: found=%v err=%v", found, err)
+	}
+	if fm.Fields["confidence"] != "medium" {
+		t.Fatalf("confidence = %q, want medium", fm.Fields["confidence"])
+	}
+	if hasTag(fm.Tags, "auto-filed") {
+		t.Fatalf("auto-filed tag should have been replaced, got %v", fm.Tags)
+	}
+	if !hasTag(fm.Tags, "agent-reviewed") {
+		t.Fatalf("expected agent-reviewed tag, got %v", fm.Tags)
+	}
+	if !strings.Contains(fm.Body, "body text") {
+		t.Fatalf("body should survive a frontmatter-only update: %q", fm.Body)
+	}
+
+	unreviewed, err := s.ListUnreviewed()
+	if err != nil {
+		t.Fatalf("ListUnreviewed: %v", err)
+	}
+	if len(unreviewed) != 0 {
+		t.Fatalf("promoted page should no longer be unreviewed, got %+v", unreviewed)
+	}
+}
+
+func TestAppendBodyMerge(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := s.WritePageMeta("Target page", "original content", "concepts", nil, "src", nil); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := s.AppendBody("concepts", "target-page", "merged-in content from a draft"); err != nil {
+		t.Fatalf("AppendBody: %v", err)
+	}
+	fm, found, err := s.ReadFrontmatter("concepts", "target-page")
+	if err != nil || !found {
+		t.Fatalf("ReadFrontmatter: found=%v err=%v", found, err)
+	}
+	if !strings.Contains(fm.Body, "original content") || !strings.Contains(fm.Body, "merged-in content") {
+		t.Fatalf("expected both original and merged content, got: %q", fm.Body)
+	}
+}
+
+func TestDeletePageRemovesFileAndIndexEntry(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := s.WritePageMeta("Throwaway", "trivial content", "queries", []string{"auto-filed"}, "src", nil); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	index, err := s.ReadIndex()
+	if err != nil {
+		t.Fatalf("ReadIndex: %v", err)
+	}
+	if !strings.Contains(index, "throwaway") {
+		t.Fatalf("expected index to list the page before deletion: %q", index)
+	}
+
+	if err := s.DeletePage("queries", "throwaway", "too trivial"); err != nil {
+		t.Fatalf("DeletePage: %v", err)
+	}
+
+	if _, found, err := s.ReadFrontmatter("queries", "throwaway"); err != nil || found {
+		t.Fatalf("expected page gone, found=%v err=%v", found, err)
+	}
+	index, err = s.ReadIndex()
+	if err != nil {
+		t.Fatalf("ReadIndex: %v", err)
+	}
+	if strings.Contains(index, "throwaway") {
+		t.Fatalf("expected index entry removed, still present: %q", index)
+	}
+	recent, err := s.RecentLog(5)
+	if err != nil {
+		t.Fatalf("RecentLog: %v", err)
+	}
+	found := false
+	for _, line := range recent {
+		if strings.Contains(line, "discard") && strings.Contains(line, "too trivial") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a discard log entry with the reason, got: %v", recent)
+	}
+}
+
+func TestDeletePageMissingReturnsError(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := s.DeletePage("queries", "nonexistent", "n/a"); err == nil {
+		t.Fatal("expected error deleting a page that doesn't exist")
+	}
+}
