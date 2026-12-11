@@ -118,7 +118,7 @@ func TestStaticFallbackServesIndex(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("status = %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "<div id=\"app\">") {
+	if !strings.Contains(w.Body.String(), "<main id=\"app\">") {
 		t.Fatalf("expected index.html fallback, got: %s", w.Body.String())
 	}
 }

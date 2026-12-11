@@ -1,16 +1,241 @@
-/* phase 1: no design pass yet, just enough to read without squinting.
-   the real black/yellow system lands in phase 3 (docs/web-frontend-plan.md). */
-body {
-  font-family: system-ui, sans-serif;
-  margin: 2rem;
-  max-width: 60rem;
+/* memport-web design system (phase 3, docs/web-frontend-plan.md).
+   Pure black, yellow used as a trust signal not wallpaper, flat
+   color + hairline borders instead of shadows/gradients/glow, sharp
+   corners, no emoji/cartoon icons. Typography ties back to the
+   CLI/TUI heritage: a grotesk sans for UI, monospace for every
+   number/slug/fact/raw-markdown view. */
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("/fonts/SpaceGrotesk-Variable.woff2") format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
 }
-nav a { margin-right: 1rem; }
-table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
-th, td { text-align: left; padding: 0.25rem 0.75rem; border-bottom: 1px solid #ccc; }
-.error { color: #b00020; }
-.card { border: 1px solid #ccc; padding: 1rem; margin: 1rem 0; }
-.pill { display: inline-block; font-size: 0.75rem; padding: 0.1rem 0.5rem; border: 1px solid #999; border-radius: 1rem; }
-.pill-low { color: #777; }
-.pill-medium { color: #8a6d00; border-color: #8a6d00; }
-.pill-high { color: #000; background: #f2c100; border-color: #f2c100; }
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-Medium.woff2") format("woff2");
+  font-weight: 500 700;
+  font-display: swap;
+}
+
+:root {
+  --bg: #000000;
+  --bg-raised: #0a0a0a;
+  --bg-hover: #141414;
+  --border: #1f1f1f;
+  --border-strong: #2a2a2a;
+  --text: #ededed;
+  --text-dim: #8a8a8a;
+  --text-faint: #5a5a5a;
+  --yellow: #f2c100;
+  --yellow-bright: #ffde59;
+  --yellow-dim: #4a3c00;
+  --red: #ff6b5e;
+
+  --font-ui: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+a { color: var(--yellow); text-decoration: none; }
+a:hover { color: var(--yellow-bright); text-decoration: underline; }
+
+h1, h2, h3 { font-weight: 600; letter-spacing: -0.01em; margin: 0 0 1rem; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
+
+/* ---------- shell / sidebar ---------- */
+
+.shell {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  min-height: 100vh;
+}
+
+.sidebar {
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  padding: 1.25rem 1rem;
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.brand {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--text);
+  margin-bottom: 1.5rem;
+  letter-spacing: -0.02em;
+}
+.brand .caret { color: var(--yellow); }
+
+#nav { display: flex; flex-direction: column; gap: 0.15rem; }
+#nav a {
+  color: var(--text-dim);
+  padding: 0.45rem 0.6rem;
+  border-left: 2px solid transparent;
+  font-size: 0.9rem;
+  border-radius: 2px;
+}
+#nav a:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+  text-decoration: none;
+}
+#nav a.active {
+  color: var(--text);
+  border-left-color: var(--yellow);
+  background: var(--bg-raised);
+  font-weight: 500;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  word-break: break-all;
+  line-height: 1.6;
+}
+.sidebar-footer .embedder { color: var(--text-dim); }
+
+main {
+  padding: 2rem 2.5rem;
+  max-width: 54rem;
+}
+
+/* ---------- primitives ---------- */
+
+.card {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 1.25rem;
+  margin: 1rem 0;
+}
+
+.muted { color: var(--text-dim); }
+.error { color: var(--red); font-family: var(--font-mono); font-size: 0.9rem; }
+.mono { font-family: var(--font-mono); }
+
+.back-link { display: inline-block; margin-bottom: 1rem; color: var(--text-dim); }
+.back-link:hover { color: var(--yellow); }
+
+/* ---------- forms ---------- */
+
+input, textarea, select {
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 2px;
+}
+input:focus, textarea:focus, select:focus {
+  outline: none;
+  border-color: var(--yellow);
+}
+textarea { font-family: var(--font-mono); }
+label { color: var(--text-dim); font-size: 0.85rem; }
+
+button {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 0.85rem;
+  padding: 0.5rem 1rem;
+  border-radius: 2px;
+  border: 1px solid var(--yellow);
+  background: var(--yellow);
+  color: #000;
+  cursor: pointer;
+}
+button:hover { background: var(--yellow-bright); border-color: var(--yellow-bright); }
+button:disabled { background: var(--border); border-color: var(--border); color: var(--text-faint); cursor: default; }
+button.secondary {
+  background: transparent;
+  color: var(--yellow);
+  border: 1px solid var(--yellow);
+}
+button.secondary:hover { background: var(--yellow-dim); }
+
+form { margin-bottom: 1rem; }
+.field-row { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; flex-wrap: wrap; }
+
+/* ---------- tables ---------- */
+
+table { border-collapse: collapse; width: 100%; margin-top: 0.5rem; font-family: var(--font-mono); font-size: 0.85rem; }
+th, td { text-align: left; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); }
+th { color: var(--text-dim); font-weight: 500; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.04em; }
+tr:hover td { background: var(--bg-raised); }
+
+/* ---------- stat grid ---------- */
+
+.stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
+.stat {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  padding: 1rem 1.25rem;
+}
+.stat .label { color: var(--text-dim); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.4rem; }
+.stat .value { font-family: var(--font-mono); font-size: 1.6rem; font-weight: 500; }
+.stat .sub { color: var(--text-faint); font-size: 0.78rem; margin-top: 0.3rem; font-family: var(--font-mono); }
+
+/* ---------- confidence pills: yellow literally encodes trust ---------- */
+
+.pill {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.12rem 0.5rem;
+  border-radius: 2px;
+  border: 1px solid var(--border-strong);
+  vertical-align: middle;
+}
+.pill-low { color: var(--text-dim); border-color: var(--border-strong); }
+.pill-medium { color: var(--yellow); border-color: var(--yellow-dim); background: var(--yellow-dim); }
+.pill-high { color: #000; background: var(--yellow); border-color: var(--yellow); font-weight: 700; }
+
+/* ---------- wiki page body ---------- */
+
+.page-body { font-size: 0.95rem; }
+.page-body h1, .page-body h2, .page-body h3 { margin-top: 1rem; }
+.page-body p { margin: 0 0 0.75rem; }
+.page-body a { border-bottom: 1px dotted var(--yellow-dim); }
+
+details { margin-top: 1rem; }
+details summary { color: var(--text-dim); cursor: pointer; font-size: 0.85rem; }
+details pre {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  padding: 1rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}

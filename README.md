@@ -95,10 +95,25 @@ memport-web --root /path --addr 127.0.0.1:8080
 MEMPORT_HOME=/path memport-web
 ```
 
-Phase 1 (current): dashboard/stats, recall, remember, and a facts
-browser, served as plain unstyled HTML/JS -- proving the API loop
-end to end. Wiki browsing/review and the real black-and-yellow visual
-design are tracked in `docs/web-frontend-plan.md`.
+Dashboard/stats, recall, remember, a facts browser, and the wiki
+(browse + review/confirm the auto-filed queue) -- all screens, all
+wired to the live API, pure black background with yellow used
+sparingly as a trust signal (see Design below) rather than as
+wallpaper. Design plan and rationale live in
+`docs/web-frontend-plan.md`.
+
+### Design
+
+True `#000000` background, flat colors, 1px hairline borders, no
+gradients/shadows/glow, sharp corners. Space Grotesk (headings/UI)
+and JetBrains Mono (every number, slug, fact, and raw-markdown view)
+are self-hosted (`internal/webapi/static/fonts/`, OFL-licensed,
+embedded in the binary) so the UI never makes an outbound network
+call just to render text. Yellow is reserved for the single primary
+action per screen and for "high confidence" wiki pills (confidence
+literally is the color: gray outline -> yellow outline -> solid
+yellow), not used as decoration elsewhere.
+
 
 
 ## TUI

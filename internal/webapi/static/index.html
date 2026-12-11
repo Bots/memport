@@ -4,10 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>memport</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<div id="app">loading...</div>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="caret">&gt;</span> memport</div>
+    <nav id="nav">
+      <a href="#/" data-route="#/">Dashboard</a>
+      <a href="#/recall" data-route="#/recall">Recall</a>
+      <a href="#/remember" data-route="#/remember">Remember</a>
+      <a href="#/facts" data-route="#/facts">Facts</a>
+      <a href="#/wiki" data-route="#/wiki">Wiki</a>
+      <a href="#/review" data-route="#/review">Review</a>
+    </nav>
+    <div class="sidebar-footer" id="sidebar-footer">connecting...</div>
+  </aside>
+  <main id="app">loading...</main>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>
