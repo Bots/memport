@@ -81,35 +81,112 @@ func (c *ChatClient) Complete(prompt string) (string, error) {
 
 // Decision is the model's verdict on one draft page.
 type Decision struct {
-	Action    string `json:"action"`     // "promote" | "merge" | "discard" | "keep"
-	MergeInto string `json:"merge_into"` // slug, only meaningful for "merge"
-	Reasoning string `json:"reasoning"`
+	Action    string // "promote" | "merge" | "discard" | "keep"
+	MergeInto string // slug, only meaningful for "merge"
+	Reasoning string
 }
 
-var jsonBlockRe = regexp.MustCompile(`(?s)\{.*\}`)
-
-// ParseDecision extracts the first {...} object from a model's
-// response and decodes it. Models reliably wrap JSON in prose or
-// code fences even when told not to, so this is lenient about what
-// surrounds the object and strict about what's inside it.
+// ParseDecision reads a model's response. The primary format is
+// plain labeled lines (ACTION:/MERGE_INTO:/REASONING:), not JSON --
+// small local models reliably fail to escape quote marks inside a
+// JSON string (a real failure seen live: a REASONING value quoting
+// the word "needs review" produced invalid JSON and the page was
+// left flagged instead of reviewed). Labeled lines have nothing to
+// escape, so that entire failure class doesn't exist for them. A
+// strict-JSON fallback is kept second for models that ignore the
+// format instructions and emit JSON anyway.
 func ParseDecision(raw string) (Decision, error) {
-	m := jsonBlockRe.FindString(raw)
-	if m == "" {
-		return Decision{}, fmt.Errorf("curator: no JSON object in model output: %q", truncate(raw, 200))
+	if d, ok := parseLineFormat(raw); ok {
+		if err := validateDecision(d); err != nil {
+			return Decision{}, err
+		}
+		return d, nil
 	}
-	var d Decision
-	if err := json.Unmarshal([]byte(m), &d); err != nil {
-		return Decision{}, fmt.Errorf("curator: invalid decision JSON: %w (raw: %q)", err, truncate(m, 200))
+	d, err := parseJSONFallback(raw)
+	if err != nil {
+		return Decision{}, fmt.Errorf("curator: no parseable decision (tried labeled lines, then JSON): %w", err)
 	}
+	if err := validateDecision(d); err != nil {
+		return Decision{}, err
+	}
+	return d, nil
+}
+
+func validateDecision(d Decision) error {
 	switch d.Action {
 	case "promote", "merge", "discard", "keep":
 	default:
-		return Decision{}, fmt.Errorf("curator: unknown action %q", d.Action)
+		return fmt.Errorf("curator: unknown action %q", d.Action)
 	}
 	if d.Action == "merge" && strings.TrimSpace(d.MergeInto) == "" {
-		return Decision{}, fmt.Errorf("curator: action \"merge\" with empty merge_into")
+		return fmt.Errorf("curator: action \"merge\" with empty merge_into")
 	}
-	return d, nil
+	return nil
+}
+
+// parseLineFormat scans for ACTION:/MERGE_INTO:/REASONING: labeled
+// lines, in any order, tolerating a model that keeps rambling after
+// REASONING: on following lines (those get folded into the reasoning
+// text rather than dropped). Also tolerates a model that drops the
+// literal "ACTION:" label and just writes the bare keyword instead
+// ("promote: some reason" or just "keep" on its own line) -- small
+// local models reliably do this despite explicit instructions not
+// to, so treating it as a format violation worth failing on would
+// defeat the point of moving off JSON in the first place. Returns
+// ok=false only if no action keyword was found in any form, so
+// ParseDecision knows to try the JSON fallback.
+func parseLineFormat(raw string) (Decision, bool) {
+	var d Decision
+	var reasonParts []string
+	inReasoning := false
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		lower := strings.ToLower(trimmed)
+		switch {
+		case strings.HasPrefix(lower, "action:"):
+			d.Action = strings.ToLower(strings.TrimSpace(trimmed[len("action:"):]))
+			inReasoning = false
+		case strings.HasPrefix(lower, "merge_into:"):
+			d.MergeInto = strings.TrimSpace(trimmed[len("merge_into:"):])
+			inReasoning = false
+		case strings.HasPrefix(lower, "reasoning:"):
+			reasonParts = append(reasonParts, strings.TrimSpace(trimmed[len("reasoning:"):]))
+			inReasoning = true
+		case d.Action == "" && bareActionRe.MatchString(trimmed):
+			m := bareActionRe.FindStringSubmatch(trimmed)
+			d.Action = strings.ToLower(m[1])
+			if rest := strings.TrimSpace(m[2]); rest != "" {
+				reasonParts = append(reasonParts, rest)
+			}
+			inReasoning = false
+		case inReasoning && trimmed != "":
+			reasonParts = append(reasonParts, trimmed)
+		}
+	}
+	d.Reasoning = strings.TrimSpace(strings.Join(reasonParts, " "))
+	return d, d.Action != ""
+}
+
+var bareActionRe = regexp.MustCompile(`(?i)^(promote|merge|discard|keep)\s*:?\s*(.*)$`)
+
+var jsonBlockRe = regexp.MustCompile(`(?s)\{.*\}`)
+
+type jsonDecision struct {
+	Action    string `json:"action"`
+	MergeInto string `json:"merge_into"`
+	Reasoning string `json:"reasoning"`
+}
+
+func parseJSONFallback(raw string) (Decision, error) {
+	m := jsonBlockRe.FindString(raw)
+	if m == "" {
+		return Decision{}, fmt.Errorf("no JSON object in model output: %q", truncate(raw, 200))
+	}
+	var jd jsonDecision
+	if err := json.Unmarshal([]byte(m), &jd); err != nil {
+		return Decision{}, fmt.Errorf("invalid decision JSON: %w (raw: %q)", err, truncate(m, 200))
+	}
+	return Decision{Action: jd.Action, MergeInto: jd.MergeInto, Reasoning: jd.Reasoning}, nil
 }
 
 func truncate(s string, n int) string {
@@ -130,14 +207,18 @@ type RelatedPage struct {
 // BuildPrompt renders the draft + related-page context into the
 // review prompt. Plain function, not a method, so it's unit-testable
 // without a running Ollama -- the prompt text is the one part of
-// this package worth pinning down with a test.
+// this package worth pinning down with a test. Asks for labeled
+// lines, not JSON: see ParseDecision's doc comment for why.
 func BuildPrompt(draftTitle, draftBody string, related []RelatedPage) string {
 	var b strings.Builder
 	b.WriteString("You are reviewing one auto-filed wiki note before it gets trusted.\n")
-	b.WriteString("Respond with ONLY a JSON object, no prose, no code fence:\n")
-	b.WriteString(`{"action": "promote|merge|discard|keep", "merge_into": "slug-or-empty-string", "reasoning": "one short sentence"}` + "\n\n")
+	b.WriteString("Respond in EXACTLY this format, three lines, nothing else, no markdown, no code fence, no extra commentary:\n")
+	b.WriteString("ACTION: <promote|merge|discard|keep>\n")
+	b.WriteString("MERGE_INTO: <slug-or-leave-blank>\n")
+	b.WriteString("REASONING: <one short plain-text sentence>\n\n")
+	b.WriteString("Replace those example values with your real decision. ACTION must be exactly one word: promote, merge, discard, or keep. REASONING is plain text -- do not wrap it in quote marks.\n\n")
 	b.WriteString("promote: a real, standalone, substantial note worth keeping as its own page.\n")
-	b.WriteString("merge: duplicates or extends one of the related pages below -- fold it in instead of keeping two pages on the same thing. Set merge_into to that page's slug.\n")
+	b.WriteString("merge: duplicates or extends one of the related pages below -- fold it in instead of keeping two pages on the same thing. Set MERGE_INTO to that page's slug.\n")
 	b.WriteString("discard: trivial, a passing mention, or not actually useful as a standing note.\n")
 	b.WriteString("keep: genuinely unclear -- leave it flagged for a human instead of guessing.\n\n")
 	fmt.Fprintf(&b, "DRAFT NOTE\ntitle: %s\n%s\n\n", draftTitle, draftBody)
