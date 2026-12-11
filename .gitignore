@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 .memport/
+.serena/
 # Go
 /bin/
 /memport

@@ -188,7 +188,10 @@ duplicates, add `[[wikilinks]]`, flag contradictions.
 MVP, rewritten in Go from an initial Python prototype (preserved in
 `legacy-python/`). Heuristic (regex) routing only -- an LLM-backed
 router with the same interface is the natural next step for better
-fact extraction and smarter wiki-worthiness decisions. Vector search
-is brute-force cosine in plain Go, fine to tens of thousands of
+fact extraction and smarter wiki-worthiness decisions. Vector search is brute-force cosine in plain Go, fine to tens of thousands of
 chunks; a real vector index is a drop-in upgrade behind the same
 `vectorstore.Store` interface if you outgrow that.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
