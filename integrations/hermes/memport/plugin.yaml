@@ -1,0 +1,5 @@
+name: memport
+kind: memory-provider
+version: 1.1.0
+description: Automatic BYOM memory via memport (captures every turn, recalls before each reply, scrubs secrets)
+author: Bots

@@ -146,6 +146,18 @@ func (s *Store) Count() (int, error) {
 	return n, err
 }
 
+// BackupTo writes a consistent copy of the database to path.
+func (s *Store) BackupTo(path string) error {
+	_, err := s.db.Exec(`VACUUM INTO ?`, path)
+	return err
+}
+
+// SetValue changes a fact's value but keeps its source.
+func (s *Store) SetValue(entity, key, value string) error {
+	_, err := s.db.Exec(`UPDATE facts SET value = ? WHERE entity = ? AND key = ?`, value, entity, key)
+	return err
+}
+
 func (s *Store) Close() error { return s.db.Close() }
 
 func scanFact(row *sql.Row) (*Fact, error) {

@@ -1,0 +1,411 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	iofs "io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Bots/memport/integrations"
+	"github.com/Bots/memport/internal/hooks"
+	"github.com/Bots/memport/internal/memory"
+)
+
+// ---- recent / forget / pause --------------------------------------
+
+func cmdRecent(args []string) {
+	fs := flag.NewFlagSet("recent", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	limit := fs.Int("limit", 20, "how many to list")
+	source := fs.String("source", "", "only sources starting with this, e.g. hook: or hermes:")
+	asJSON := fs.Bool("json", false, "print JSON")
+	parseFlags(fs, args)
+	mem := mustOpen(*rootArg)
+	defer mem.Close()
+	hits, err := mem.Recent(*limit, *source)
+	if err != nil {
+		fail(err)
+	}
+	if *asJSON {
+		printJSON(hits)
+		return
+	}
+	if len(hits) == 0 {
+		fmt.Println("(nothing stored yet)")
+		return
+	}
+	for _, h := range hits {
+		text := strings.Join(strings.Fields(h.Text), " ")
+		if len(text) > 140 {
+			text = text[:140] + "..."
+		}
+		fmt.Printf("#%-6d %s  %s\n        %s\n", h.ID, h.Created.Format("2006-01-02 15:04"), h.Source, text)
+	}
+	if paused := mem.CapturePaused(); paused {
+		fmt.Println("\nautomatic capture is paused (memport resume to turn it back on)")
+	}
+}
+
+func cmdForget(args []string) {
+	fs := flag.NewFlagSet("forget", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	source := fs.String("source", "", "forget every memory stored under this exact source")
+	parseFlags(fs, args)
+	if *source == "" && fs.NArg() == 0 {
+		fail(fmt.Errorf("usage: memport forget <id>... | memport forget --source <source>   (ids: memport recent)"))
+	}
+	mem := mustOpen(*rootArg)
+	defer mem.Close()
+	if *source != "" {
+		n, err := mem.ForgetSource(*source)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("forgot %d memories from %s\n", n, *source)
+	}
+	missing := false
+	for _, a := range fs.Args() {
+		id, err := strconv.ParseInt(strings.TrimPrefix(a, "#"), 10, 64)
+		if err != nil {
+			fail(fmt.Errorf("not a memory id: %q", a))
+		}
+		ok, err := mem.Forget(id)
+		if err != nil {
+			fail(err)
+		}
+		if ok {
+			fmt.Printf("forgot #%d\n", id)
+		} else {
+			fmt.Fprintf(os.Stderr, "memport: no memory #%d\n", id)
+			missing = true
+		}
+	}
+	if missing {
+		os.Exit(1)
+	}
+}
+
+func cmdFactDelete(root, entity, key string) {
+	mem := mustOpen(root)
+	defer mem.Close()
+	ok, err := mem.DeleteFact(entity, key)
+	if err != nil {
+		fail(err)
+	}
+	if !ok {
+		fail(fmt.Errorf("no fact %s.%s", entity, key))
+	}
+	fmt.Printf("deleted: %s.%s\n", entity, key)
+}
+
+func cmdPause(args []string, paused bool) {
+	fs := flag.NewFlagSet("pause", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	parseFlags(fs, args)
+	mem := mustOpen(*rootArg)
+	defer mem.Close()
+	if err := mem.SetCapturePaused(paused); err != nil {
+		fail(err)
+	}
+	if paused {
+		fmt.Println("automatic capture paused: agent hooks and agents' own saves store nothing until `memport resume`.")
+		fmt.Println("recall still works, and you can still store things by hand.")
+	} else {
+		fmt.Println("automatic capture resumed.")
+	}
+}
+
+func mustOpen(root string) *memory.PortableMemory {
+	mem, err := openMem(root)
+	if err != nil {
+		fail(err)
+	}
+	return mem
+}
+
+// ---- memport hook ... (called by agents) --------------------------
+
+// hookFail logs and exits 0: a memory hiccup must never break or
+// block the agent's turn.
+func hookFail(err error) {
+	fmt.Fprintln(os.Stderr, "memport hook:", err)
+	os.Exit(0)
+}
+
+func readStdin() string {
+	b, err := io.ReadAll(io.LimitReader(os.Stdin, 10<<20))
+	if err != nil {
+		hookFail(err)
+	}
+	return string(b)
+}
+
+func cmdHook(args []string) {
+	if len(args) < 1 {
+		fail(fmt.Errorf("usage: memport hook capture|recall|claude-code <event>"))
+	}
+	switch args[0] {
+	case "capture":
+		fs := flag.NewFlagSet("hook capture", flag.ExitOnError)
+		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		source := fs.String("source", "hook", "where this came from, e.g. agent:<session>")
+		entity := fs.String("entity", "self", "who/what this is about")
+		parseFlags(fs, args[1:])
+		text := readStdin()
+		mem, err := openMem(*rootArg)
+		if err != nil {
+			hookFail(err)
+		}
+		defer mem.Close()
+		if _, err := hooks.Capture(mem, text, *entity, *source); err != nil {
+			hookFail(err)
+		}
+
+	case "recall":
+		fs := flag.NewFlagSet("hook recall", flag.ExitOnError)
+		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		topK := fs.Int("top-k", 5, "max matches per tier")
+		minScore := fs.Float64("min-score", hooks.DefaultMinScore, "drop vector hits scoring below this")
+		parseFlags(fs, args[1:])
+		query := readStdin()
+		mem, err := openMem(*rootArg)
+		if err != nil {
+			hookFail(err)
+		}
+		defer mem.Close()
+		out, err := hooks.RecallContext(mem, query, *topK, float32(*minScore))
+		if err != nil {
+			hookFail(err)
+		}
+		if out != "" {
+			fmt.Println(out)
+		}
+
+	case "claude-code":
+		cmdHookClaude(args[1:])
+
+	default:
+		fail(fmt.Errorf("unknown hook %q (want capture|recall|claude-code)", args[0]))
+	}
+}
+
+// cmdHookClaude handles Claude Code's hook events. Claude Code sends
+// a JSON payload on stdin; for UserPromptSubmit, whatever we print is
+// added to the model's context.
+func cmdHookClaude(args []string) {
+	fs := flag.NewFlagSet("hook claude-code", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	parseFlags(fs, args)
+	if fs.NArg() < 1 {
+		fail(fmt.Errorf("usage: memport hook claude-code prompt|stop|pre-compact"))
+	}
+	event := fs.Arg(0)
+	in, err := hooks.ReadClaudeInput(os.Stdin)
+	if err != nil {
+		hookFail(fmt.Errorf("reading Claude Code payload: %w", err))
+	}
+	source := "hook:claude-code:" + in.SessionID
+
+	switch event {
+	case "prompt":
+		mem, err := openMem(*rootArg)
+		if err != nil {
+			hookFail(err)
+		}
+		defer mem.Close()
+		out, err := hooks.RecallContext(mem, in.Prompt, 5, hooks.DefaultMinScore)
+		if err != nil {
+			hookFail(err)
+		}
+		if out != "" {
+			fmt.Println(out)
+		}
+
+	case "stop":
+		if in.StopHookActive {
+			return // Claude is continuing because of a stop hook; that turn is captured when it really ends
+		}
+		user, assistant, err := hooks.LastTurn(in.TranscriptPath)
+		if err != nil {
+			hookFail(err)
+		}
+		if strings.TrimSpace(in.LastAssistantMessage) != "" {
+			assistant = in.LastAssistantMessage
+		}
+		capture(*rootArg, hooks.Turn(user, assistant), source)
+
+	case "pre-compact":
+		tail, err := hooks.Tail(in.TranscriptPath, 6)
+		if err != nil {
+			hookFail(err)
+		}
+		capture(*rootArg, tail, source+":pre-compact")
+
+	default:
+		fail(fmt.Errorf("unknown Claude Code event %q (want prompt|stop|pre-compact)", event))
+	}
+}
+
+func capture(root, text, source string) {
+	mem, err := openMem(root)
+	if err != nil {
+		hookFail(err)
+	}
+	defer mem.Close()
+	if _, err := hooks.Capture(mem, text, "self", source); err != nil {
+		hookFail(err)
+	}
+}
+
+// ---- memport hooks install|uninstall ------------------------------
+
+func cmdHooks(args []string) {
+	if len(args) < 2 || (args[0] != "install" && args[0] != "uninstall") {
+		fail(fmt.Errorf("usage: memport hooks install|uninstall claude-code|hermes [--dry-run]"))
+	}
+	install := args[0] == "install"
+	fs := flag.NewFlagSet("hooks", flag.ExitOnError)
+	rootArg := fs.String("root", "", "memory root to bake into the hooks (default: $MEMPORT_HOME or ~/.memport at run time)")
+	settingsPath := fs.String("settings", "", "Claude Code settings file (default ~/.claude/settings.json)")
+	dryRun := fs.Bool("dry-run", false, "print what would be written, change nothing")
+	parseFlags(fs, args[2:])
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fail(err)
+	}
+
+	switch args[1] {
+	case "claude-code":
+		path := *settingsPath
+		if path == "" {
+			path = filepath.Join(home, ".claude", "settings.json")
+		}
+		binary, err := os.Executable()
+		if err != nil {
+			fail(err)
+		}
+		if binary, err = filepath.EvalSymlinks(binary); err != nil {
+			fail(err)
+		}
+		old, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			fail(err)
+		}
+		updated, err := hooks.UpdateClaudeSettings(old, binary, *rootArg, install)
+		if err != nil {
+			fail(err)
+		}
+		if *dryRun {
+			fmt.Printf("# would write %s:\n%s", path, updated)
+			return
+		}
+		backup, err := hooks.WriteFileWithBackup(path, updated)
+		if err != nil {
+			fail(err)
+		}
+		if backup != "" {
+			fmt.Printf("previous settings saved to %s\n", backup)
+		}
+		if install {
+			fmt.Printf("memport hooks added to %s:\n", path)
+			fmt.Println("  UserPromptSubmit  recall relevant memories into context")
+			fmt.Println("  Stop              capture the turn")
+			fmt.Println("  PreCompact        archive the transcript tail")
+			fmt.Println("new Claude Code sessions pick them up (check with /hooks).")
+		} else {
+			fmt.Printf("memport hooks removed from %s\n", path)
+		}
+
+	case "hermes":
+		dir := filepath.Join(home, ".hermes", "plugins", "memport")
+		if !install {
+			if *dryRun {
+				fmt.Printf("# would remove %s\n", dir)
+				return
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				fail(err)
+			}
+			fmt.Printf("removed %s (also run: hermes config set memory.provider <another>)\n", dir)
+			return
+		}
+		files, _ := iofs.Glob(integrations.Hermes, "hermes/memport/*")
+		if *dryRun {
+			for _, f := range files {
+				fmt.Printf("# would write %s\n", filepath.Join(dir, filepath.Base(f)))
+			}
+			return
+		}
+		if _, err := os.Stat(dir); err == nil {
+			// outside plugins/, so Hermes doesn't load the old copy as a second plugin
+			backup := filepath.Join(home, ".hermes", "memport-plugin.bak-"+time.Now().Format("20060102-150405"))
+			if err := os.Rename(dir, backup); err != nil {
+				fail(err)
+			}
+			fmt.Printf("previous plugin moved to %s\n", backup)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fail(err)
+		}
+		for _, f := range files {
+			data, err := integrations.Hermes.ReadFile(f)
+			if err != nil {
+				fail(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, filepath.Base(f)), data, 0o644); err != nil {
+				fail(err)
+			}
+		}
+		fmt.Printf("Hermes plugin written to %s\n", dir)
+		fmt.Println("next: hermes config set memory.provider memport   (then restart Hermes)")
+
+	default:
+		fail(fmt.Errorf("unknown agent %q (supported: claude-code, hermes; anything else: see `memport hook capture/recall`)", args[1]))
+	}
+}
+
+// ---- memport scrub -------------------------------------------------
+
+func cmdScrub(args []string) {
+	fs := flag.NewFlagSet("scrub", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	dryRun := fs.Bool("dry-run", false, "only report what would change")
+	wikiFlag := fs.Bool("wiki", false, "also rewrite an external wiki (MEMPORT_WIKI_PATH)")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	parseFlags(fs, args)
+	mem := mustOpen(*rootArg)
+	defer mem.Close()
+	rep, err := mem.Scrub(memory.ScrubOptions{DryRun: *dryRun, IncludeExternalWiki: *wikiFlag})
+	if err != nil {
+		fail(err)
+	}
+	if *asJSON {
+		printJSON(rep)
+		return
+	}
+	if len(rep.Findings) == 0 {
+		fmt.Println("no secrets found in stored memory.")
+		return
+	}
+	verb := "scrubbed"
+	if rep.DryRun {
+		verb = "would scrub"
+	}
+	fmt.Printf("%s %d item(s):\n", verb, len(rep.Findings))
+	for _, f := range rep.Findings {
+		fmt.Printf("  %-6s %-28s %s\n         %s\n", f.Tier, f.Ref, strings.Join(f.Kinds, ","), f.Preview)
+	}
+	for _, s := range rep.Skipped {
+		fmt.Println("  skipped: " + s)
+	}
+	if rep.DryRun {
+		fmt.Println("\nnothing changed (dry run). run without --dry-run to apply; originals are backed up first.")
+	} else if rep.Backup != "" {
+		fmt.Printf("\noriginals saved to %s\nthat copy still contains the secrets: delete it once this looks right.\n", rep.Backup)
+	}
+}

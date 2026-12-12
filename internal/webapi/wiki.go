@@ -73,6 +73,9 @@ type wikiPageDetail struct {
 func (h *Handler) WikiPageDetail(w http.ResponseWriter, r *http.Request) {
 	category, slug := r.PathValue("category"), r.PathValue("slug")
 	fm, found, err := h.Mem.Wiki.ReadFrontmatter(category, slug)
+	if errors.Is(err, wiki.ErrBadPath) {
+		found, err = false, nil // same answer as a missing page: probing learns nothing
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -120,6 +123,10 @@ func (h *Handler) WikiConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Mem.Confirm(req.Category, req.Slug); err != nil {
+		if errors.Is(err, wiki.ErrBadPath) {
+			writeErr(w, http.StatusNotFound, errors.New("no such page"))
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

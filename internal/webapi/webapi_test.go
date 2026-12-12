@@ -3,8 +3,10 @@ package webapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -186,5 +188,87 @@ func TestExportHandler(t *testing.T) {
 	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/export?download=0", nil))
 	if cd := w.Header().Get("Content-Disposition"); cd != "" {
 		t.Fatalf("download=0 should be inline, got Content-Disposition = %q", cd)
+	}
+}
+
+func TestForgetAndPauseHandlers(t *testing.T) {
+	mem := newTestMem(t)
+	mux := NewMux(mem)
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+	if _, err := mem.Remember("the CI test on the api repo keeps flaking", "", "hook:a:1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem.Remember("caddy fronts every service on the box", "", "hook:a:2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.SetFact("self", "editor", "neovim", "manual"); err != nil {
+		t.Fatal(err)
+	}
+
+	w := do("GET", "/api/memories?source=hook:", "")
+	var hits []struct{ ID int64 }
+	if err := json.Unmarshal(w.Body.Bytes(), &hits); err != nil || len(hits) != 2 {
+		t.Fatalf("recent: %d %s", w.Code, w.Body)
+	}
+	if w := do("DELETE", fmt.Sprintf("/api/memories/%d", hits[0].ID), ""); w.Code != 200 {
+		t.Fatalf("forget: %d %s", w.Code, w.Body)
+	}
+	if w := do("DELETE", fmt.Sprintf("/api/memories/%d", hits[0].ID), ""); w.Code != 404 {
+		t.Fatalf("forget twice: %d", w.Code)
+	}
+	if w := do("DELETE", "/api/memories?source=hook:a:1", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"deleted":1`) {
+		t.Fatalf("forget source: %d %s", w.Code, w.Body)
+	}
+	if w := do("DELETE", "/api/facts/self/editor", ""); w.Code != 200 {
+		t.Fatalf("delete fact: %d %s", w.Code, w.Body)
+	}
+	if f, _ := mem.GetFact("self", "editor"); f != nil {
+		t.Fatal("fact still there")
+	}
+	if w := do("POST", "/api/capture", `{"paused":true}`); w.Code != 200 || !mem.CapturePaused() {
+		t.Fatalf("pause: %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", "/api/capture", `{}`); w.Code != 400 {
+		t.Fatalf("pause without a value: %d", w.Code)
+	}
+	if w := do("GET", "/api/stats", ""); !strings.Contains(w.Body.String(), `"capture_paused":true`) {
+		t.Fatalf("stats: %s", w.Body)
+	}
+}
+
+func TestWikiEndpointsRefuseTraversal(t *testing.T) {
+	mem := newTestMem(t)
+	outside := mem.Root + "-outside.md"
+	if err := os.WriteFile(outside, []byte("---\ntitle: secret\n---\nOTHER TENANT DATA"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(outside) })
+	mux := NewMux(mem)
+	rel := "..%2F..%2F..%2F" + strings.TrimSuffix(filepath.Base(outside), ".md")
+	for _, p := range []string{
+		"/api/wiki/pages/entities/" + rel,
+		"/api/wiki/pages/entities/..%2F..%2F..%2F..%2F..%2Fetc%2Fpasswd",
+		"/api/wiki/pages/..%2F..%2F" + "x/" + rel,
+		"/api/wiki/pages/entities/%2E%2E",
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
+		if w.Code != 404 || strings.Contains(w.Body.String(), "OTHER TENANT") {
+			t.Errorf("GET %s -> %d %s", p, w.Code, w.Body)
+		}
+	}
+	body := fmt.Sprintf(`{"category":"entities","slug":"../../../%s"}`, strings.TrimSuffix(filepath.Base(outside), ".md"))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/wiki/confirm", strings.NewReader(body)))
+	if w.Code != 404 {
+		t.Errorf("confirm traversal -> %d %s", w.Code, w.Body)
+	}
+	pages, _ := mem.Wiki.ListPages()
+	if len(pages) != 0 {
+		t.Errorf("confirm traversal copied the outside file into the wiki: %v", pages)
 	}
 }

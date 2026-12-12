@@ -46,6 +46,10 @@ func textResult(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
 }
 
+// pausedMsg answers a save while the user has paused capture. Worded
+// so the agent neither retries nor works around it.
+const pausedMsg = "Not stored: the user has paused memport's automatic capture. Don't retry or try to save this another way; carry on without saving."
+
 func toolRemember(ctx context.Context, req *mcp.CallToolRequest, in rememberInput) (*mcp.CallToolResult, any, error) {
 	entity := in.Entity
 	if entity == "" {
@@ -54,6 +58,9 @@ func toolRemember(ctx context.Context, req *mcp.CallToolRequest, in rememberInpu
 	source := in.Source
 	if source == "" {
 		source = "agent"
+	}
+	if mem.CapturePaused() {
+		return textResult(pausedMsg), memory.RememberResult{Stored: false, Reason: "capture paused"}, nil
 	}
 	result, err := mem.Remember(in.Text, entity, source)
 	if err != nil {
@@ -76,6 +83,9 @@ func toolRecall(ctx context.Context, req *mcp.CallToolRequest, in recallInput) (
 }
 
 func toolSetFact(ctx context.Context, req *mcp.CallToolRequest, in setFactInput) (*mcp.CallToolResult, any, error) {
+	if mem.CapturePaused() {
+		return textResult(pausedMsg), map[string]bool{"stored": false}, nil
+	}
 	if err := mem.SetFact(in.Entity, in.Key, in.Value, "mcp-explicit"); err != nil {
 		return nil, nil, err
 	}
@@ -128,7 +138,8 @@ func main() {
 			"learning anything worth keeping about the user or their projects. Call " +
 			"memport_recall before answering anything that might depend on prior context. " +
 			"The memory is plain local files, shared across every agent pointed at the same " +
-			"root, so it survives switching models.",
+			"root, so it survives switching models. Don't save passwords, API keys or tokens " +
+			"(memport scrubs them anyway).",
 	})
 
 	mcp.AddTool(server, &mcp.Tool{

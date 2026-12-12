@@ -140,15 +140,14 @@ self.favorite_editor = neovim</pre>
       </div>
 
       <div class="tab-panel" role="tabpanel" id="tab-hooks" aria-labelledby="t-hooks">
-        <p><strong>Fully automatic.</strong> If your agent has lifecycle hooks, give it two: one after each turn, one before each reply. No tool calls, nothing for you or the model to remember to do. This is how memport runs as a Hermes memory provider.</p>
-<pre class="snippet"><span class="muted"># after every non-trivial turn (in the background)</span>
-memport remember --source agent:&lt;session&gt; "&lt;the user + assistant turn&gt;"
+        <p><strong>Fully automatic.</strong> One command wires memport into your agent: every turn is captured, and relevant memory is recalled into context before each reply. No tool calls, nothing for you or the model to remember to do.</p>
+<pre class="snippet">memport hooks install claude-code   <span class="muted"># recall on prompt, capture on stop, archive before compaction</span>
+memport hooks install hermes        <span class="muted"># as a Hermes memory provider</span>
 
-<span class="muted"># before every reply: result goes into the prompt as context</span>
-memport recall "&lt;the new message&gt;"
-
-<span class="muted"># optional: before the agent compresses its context</span>
-memport remember --source agent:pre-compress "&lt;transcript tail&gt;"</pre>
+<span class="muted"># any other agent with hooks: text on stdin, always exits 0</span>
+memport hook capture --source myagent:&lt;session&gt;   <span class="muted"># after each turn</span>
+memport hook recall                               <span class="muted"># before each reply</span></pre>
+        <p class="fine">Secrets (API keys, tokens, passwords) are scrubbed before anything is stored. <code>memport pause</code> stops capture; <code>memport recent</code> and <code>memport forget</code> show and delete what was kept.</p>
       </div>
 
       <div class="tab-panel" role="tabpanel" id="tab-mcp" aria-labelledby="t-mcp" hidden>
@@ -201,8 +200,7 @@ memport stats
 git clone https://github.com/Bots/memport && cd memport
 CGO_ENABLED=0 go build -o bin/ ./cmd/...
 
-<span class="muted"># then point your agent at it: MCP config above, or the two hooks</span>
-bin/memport-mcp
+bin/memport hooks install claude-code   <span class="muted"># or hermes, or the MCP config above</span>
 bin/memport-web    <span class="muted"># see what it has captured: http://127.0.0.1:7417</span></pre>
     <div class="cta-row">
       <a href="/app" class="btn btn-primary">Open your memory</a>

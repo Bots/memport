@@ -12,6 +12,7 @@ let wikiPagesCache = [];
 
 const routes = {
   "#/": { title: "Dashboard", render: renderDashboard },
+  "#/captured": { title: "Captured", render: renderCaptured },
   "#/recall": { title: "Recall", render: renderRecall },
   "#/remember": { title: "Remember", render: renderRemember },
   "#/facts": { title: "Facts", render: renderFacts },
@@ -44,6 +45,19 @@ function postJSON(path, payload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+function sendJSON(method, path, payload) {
+  const opts = { method };
+  if (payload !== undefined) {
+    opts.headers = { "Content-Type": "application/json" };
+    opts.body = JSON.stringify(payload);
+  }
+  return api(path, opts);
+}
+
+function setCapturePaused(paused) {
+  return sendJSON("POST", "/api/capture", { paused });
 }
 
 function escapeHtml(s) {
@@ -201,6 +215,12 @@ async function renderDashboard() {
     const pendingCount = pending ? pending.length : null;
 
     body.innerHTML = `
+      ${s.capture_paused ? `
+        <div class="notice notice-warn" role="status">
+          <strong>Automatic capture is paused.</strong>
+          Agents' hooks and saves store nothing until you resume. Recall still works.
+          <button type="button" class="secondary small" id="dash-resume">Resume capture</button>
+        </div>` : ""}
       ${s.stale_model_chunks ? `
         <div class="notice notice-warn" role="status">
           <strong>${s.stale_model_chunks} stale chunk(s).</strong>
@@ -213,11 +233,11 @@ async function renderDashboard() {
           <div class="value">${s.facts}</div>
           <div class="sub">${entities.length} entit${entities.length === 1 ? "y" : "ies"}</div>
         </a>
-        <div class="stat">
-          <div class="label">Vector chunks</div>
+        <a class="stat stat-link" href="#/captured">
+          <div class="label">Memories</div>
           <div class="value">${s.vector_chunks}</div>
-          <div class="sub">${escapeHtml((s.vector_sources || []).join(", ") || "no sources yet")}</div>
-        </div>
+          <div class="sub">${(s.vector_sources || []).length} source${(s.vector_sources || []).length === 1 ? "" : "s"} / see what was captured &rarr;</div>
+        </a>
         <a class="stat stat-link" href="#/wiki">
           <div class="label">Wiki pages</div>
           <div class="value">${s.wiki_pages}</div>
@@ -247,6 +267,11 @@ async function renderDashboard() {
         <p class="muted mono">root: ${escapeHtml(s.root)}</p>
         <a class="button-link secondary" href="/api/export" download>Export JSON</a>
       </section>`;
+    const resume = document.getElementById("dash-resume");
+    if (resume) resume.addEventListener("click", async () => {
+      resume.disabled = true;
+      try { await setCapturePaused(false); renderDashboard(); } catch (e) { resume.disabled = false; resume.title = e.message; }
+    });
   } catch (e) {
     body.innerHTML = errorBox(e);
   }
@@ -336,6 +361,7 @@ async function renderRemember() {
         <dl class="kv">
           <dt>facts written</dt><dd class="mono">${facts.length ? facts.map(escapeHtml).join("<br>") : '<span class="muted">none</span>'}</dd>
           <dt>vector chunks</dt><dd class="mono">${r.vector_chunks}</dd>
+          ${(r.redacted || []).length ? `<dt>scrubbed</dt><dd>${r.redacted.map((k) => `<span class="chip mono">${escapeHtml(k)}</span>`).join(" ")} <span class="muted">removed before storing</span></dd>` : ""}
           ${r.wiki_suggested ? `<dt>wiki</dt><dd>${confidencePill("low")} suggested: ${escapeHtml(r.wiki_title_hint || "(untitled)")} <a href="#/review">review &rarr;</a></dd>` : ""}
         </dl>
       </div>`;
@@ -393,10 +419,25 @@ async function renderFacts(params) {
         <td class="value-cell">${escapeHtml(f.Value)}</td>
         <td class="muted">${escapeHtml(f.Source)}</td>
         <td class="muted nowrap" title="${escapeHtml(f.Updated)}">${escapeHtml(relTime(Date.parse(f.Updated) / 1000))}</td>
+        <td><button type="button" class="link-btn" data-del-entity="${escapeHtml(f.Entity)}" data-del-key="${escapeHtml(f.Key)}" aria-label="Delete ${escapeHtml(f.Entity)}.${escapeHtml(f.Key)}">delete</button></td>
       </tr>`).join("");
       table.innerHTML = `<div class="table-wrap"><table>
-        <thead><tr><th>entity</th><th>key</th><th>value</th><th>source</th><th>updated</th></tr></thead>
+        <thead><tr><th>entity</th><th>key</th><th>value</th><th>source</th><th>updated</th><th><span class="sr-only">actions</span></th></tr></thead>
         <tbody>${rows}</tbody></table></div>`;
+      table.querySelectorAll("[data-del-key]").forEach((btn) => btn.addEventListener("click", async () => {
+        const { delEntity, delKey } = btn.dataset;
+        if (!confirm(`Delete ${delEntity}.${delKey}? This can't be undone.`)) return;
+        btn.disabled = true;
+        try {
+          await sendJSON("DELETE", `/api/facts/${encodeURIComponent(delEntity)}/${encodeURIComponent(delKey)}`);
+          load(entity);
+          refreshShell();
+        } catch (e) {
+          btn.disabled = false;
+          btn.title = e.message;
+          btn.textContent = "retry";
+        }
+      }));
     } catch (e) {
       table.innerHTML = errorBox(e);
     }
@@ -424,6 +465,105 @@ async function renderFacts(params) {
   });
 
   load(initialEntity);
+}
+
+// ---------- captured ----------
+
+async function renderCaptured(params) {
+  const source = params.get("source") || "";
+  app.innerHTML = `
+    <div class="page-head"><h1>Captured</h1><span class="muted mono" id="cap-count"></span></div>
+    <div class="card capture-bar" id="capture-bar">${loading("checking capture...")}</div>
+    <form id="cap-filter" class="search-bar" role="search">
+      <input name="source" placeholder="filter by source, e.g. hook: or hermes:" aria-label="Filter by source" value="${escapeHtml(source)}" data-search autocomplete="off">
+      <button type="submit" class="secondary">Filter</button>
+    </form>
+    <div id="cap-list" aria-live="polite">${loading("loading...")}</div>`;
+
+  async function loadBar() {
+    const bar = document.getElementById("capture-bar");
+    try {
+      const s = await api("/api/stats");
+      bar.innerHTML = s.capture_paused
+        ? `<div><strong>Automatic capture is paused.</strong>
+             <p class="muted">Agent hooks and agents' own saves store nothing. Recall and storing by hand still work.</p></div>
+           <button type="button" id="cap-toggle">Resume capture</button>`
+        : `<div><strong>Automatic capture is on.</strong>
+             <p class="muted">Agents save as you work. Secrets (keys, tokens, passwords) are scrubbed before anything is stored.</p></div>
+           <button type="button" class="secondary" id="cap-toggle">Pause capture</button>`;
+      const btn = document.getElementById("cap-toggle");
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try { await setCapturePaused(!s.capture_paused); loadBar(); } catch (e) { btn.disabled = false; btn.title = e.message; }
+      });
+    } catch (e) {
+      bar.innerHTML = errorBox(e);
+    }
+  }
+
+  async function load(prefix) {
+    const list = document.getElementById("cap-list");
+    const count = document.getElementById("cap-count");
+    try {
+      const items = await api("/api/memories?" + new URLSearchParams({ limit: 100, source: prefix }));
+      count.textContent = items.length ? `newest ${items.length}` : "";
+      if (!items.length) {
+        list.innerHTML = prefix
+          ? emptyState(`Nothing from <span class="mono">${escapeHtml(prefix)}</span>.`, `<a href="#/captured">Show everything</a>`)
+          : emptyState("Nothing captured yet.", "Wire an agent in (<code>memport hooks install claude-code</code>, or the MCP server) and it fills itself in.");
+        return;
+      }
+      list.innerHTML = items.map((m) => `
+        <article class="card mem-item" data-id="${m.ID}">
+          <div class="mem-meta mono">
+            <span title="${escapeHtml(m.Created)}">${escapeHtml(relTime(Date.parse(m.Created) / 1000))}</span>
+            <a href="#/captured?${new URLSearchParams({ source: m.Source })}" title="Show only this source">${escapeHtml(m.Source)}</a>
+            <span class="muted">#${m.ID}</span>
+          </div>
+          <p class="mem-text">${escapeHtml(m.Text)}</p>
+          <div class="mem-actions">
+            <button type="button" class="link-btn" data-forget="${m.ID}">forget</button>
+            <button type="button" class="link-btn" data-forget-source="${escapeHtml(m.Source)}">forget all from this source</button>
+          </div>
+        </article>`).join("");
+      list.querySelectorAll("[data-forget]").forEach((btn) => btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          await sendJSON("DELETE", "/api/memories/" + btn.dataset.forget);
+          btn.closest(".mem-item").remove();
+          refreshShell();
+        } catch (e) {
+          btn.disabled = false;
+          btn.title = e.message;
+          btn.textContent = "retry forget";
+        }
+      }));
+      list.querySelectorAll("[data-forget-source]").forEach((btn) => btn.addEventListener("click", async () => {
+        const src = btn.dataset.forgetSource;
+        if (!confirm(`Forget every memory from ${src}? This can't be undone.`)) return;
+        btn.disabled = true;
+        try {
+          await sendJSON("DELETE", "/api/memories?" + new URLSearchParams({ source: src }));
+          load(prefix);
+          refreshShell();
+        } catch (e) {
+          btn.disabled = false;
+          btn.title = e.message;
+        }
+      }));
+    } catch (e) {
+      list.innerHTML = errorBox(e);
+    }
+  }
+
+  document.getElementById("cap-filter").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const prefix = new FormData(ev.target).get("source").trim();
+    setHashQuery("#/captured", prefix ? { source: prefix } : {});
+    load(prefix);
+  });
+  loadBar();
+  load(source);
 }
 
 // ---------- wiki ----------

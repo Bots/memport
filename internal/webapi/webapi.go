@@ -14,6 +14,7 @@ import (
 
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/structured"
+	"github.com/Bots/memport/internal/vectorstore"
 )
 
 type Handler struct {
@@ -51,6 +52,11 @@ func NewHandler(mem *memory.PortableMemory, auth *Auth) (http.Handler, error) {
 	mux.HandleFunc("GET /api/wiki/pages/{category}/{slug}", h.WikiPageDetail)
 	mux.HandleFunc("GET /api/wiki/review", h.WikiReview)
 	mux.HandleFunc("POST /api/wiki/confirm", h.WikiConfirm)
+	mux.HandleFunc("DELETE /api/facts/{entity}/{key}", h.FactsDelete)
+	mux.HandleFunc("GET /api/memories", h.MemoriesRecent)
+	mux.HandleFunc("DELETE /api/memories/{id}", h.MemoryForget)
+	mux.HandleFunc("DELETE /api/memories", h.MemoriesForgetSource)
+	mux.HandleFunc("POST /api/capture", h.CaptureSet)
 	mux.HandleFunc("GET /api/export", h.Export)
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"auth": auth != nil})
@@ -224,6 +230,89 @@ func (h *Handler) FactsSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, fact)
+}
+
+func (h *Handler) FactsDelete(w http.ResponseWriter, r *http.Request) {
+	ok, err := h.Mem.DeleteFact(r.PathValue("entity"), r.PathValue("key"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, errors.New("no such fact"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// MemoriesRecent lists the newest stored memories, so what agents
+// captured can be checked: ?limit=N&source=<prefix>.
+func (h *Handler) MemoriesRecent(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 500 {
+			limit = n
+		}
+	}
+	hits, err := h.Mem.Recent(limit, r.URL.Query().Get("source"))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if hits == nil {
+		hits = []vectorstore.Hit{}
+	}
+	writeJSON(w, http.StatusOK, hits)
+}
+
+func (h *Handler) MemoryForget(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("bad memory id"))
+		return
+	}
+	ok, err := h.Mem.Forget(id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, errors.New("no such memory"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// MemoriesForgetSource deletes everything stored under one exact
+// source (?source=...), e.g. a whole agent session.
+func (h *Handler) MemoriesForgetSource(w http.ResponseWriter, r *http.Request) {
+	source := r.URL.Query().Get("source")
+	if source == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("source is required"))
+		return
+	}
+	n, err := h.Mem.ForgetSource(source)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"deleted": n})
+}
+
+// CaptureSet pauses or resumes automatic capture: {"paused": true}.
+func (h *Handler) CaptureSet(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Paused *bool `json:"paused"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Paused == nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`want {"paused": true|false}`))
+		return
+	}
+	if err := h.Mem.SetCapturePaused(*req.Paused); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"capture_paused": h.Mem.CapturePaused()})
 }
 
 // Export serves the same bundle `memport export` writes, as a file
