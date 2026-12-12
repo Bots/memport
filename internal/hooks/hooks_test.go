@@ -139,11 +139,11 @@ func TestUpdateClaudeSettings(t *testing.T) {
 }`)
 	bin := "/opt/my tools/memport"
 
-	once, err := UpdateClaudeSettings(existing, bin, "", true)
+	once, err := UpdateClaudeSettings(existing, bin, Target{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	twice, err := UpdateClaudeSettings(once, bin, "", true)
+	twice, err := UpdateClaudeSettings(once, bin, Target{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestUpdateClaudeSettings(t *testing.T) {
 		t.Errorf("top-level key order changed:\n%s", s)
 	}
 
-	removed, err := UpdateClaudeSettings(once, bin, "", false)
+	removed, err := UpdateClaudeSettings(once, bin, Target{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,14 +176,14 @@ func TestUpdateClaudeSettings(t *testing.T) {
 		t.Errorf("uninstall lost other settings:\n%s", removed)
 	}
 
-	fresh, err := UpdateClaudeSettings(nil, "/usr/bin/memport", "/data/mem", true)
+	fresh, err := UpdateClaudeSettings(nil, "/usr/bin/memport", Target{Root: "/data/mem"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p := hookCommands(t, fresh, "PreCompact"); len(p) != 1 || p[0] != "/usr/bin/memport hook claude-code pre-compact --root /data/mem" {
 		t.Errorf("fresh PreCompact = %q", p)
 	}
-	empty, _ := UpdateClaudeSettings(fresh, "/usr/bin/memport", "", false)
+	empty, _ := UpdateClaudeSettings(fresh, "/usr/bin/memport", Target{}, false)
 	if strings.TrimSpace(string(empty)) != "{}" {
 		t.Errorf("uninstall from fresh = %q", empty)
 	}

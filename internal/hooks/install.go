@@ -35,13 +35,30 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// ClaudeCommand is the shell command Claude Code runs for one event.
-func ClaudeCommand(binary, root, arg string) string {
-	cmd := ShellQuote(binary) + claudeMarker + arg
-	if root != "" {
-		cmd += " --root " + ShellQuote(root)
+// Target is where installed hooks send memory: a local root
+// (Root, or "" for $MEMPORT_HOME / ~/.memport at run time) or a
+// memport-web server (Remote + TokenFile).
+type Target struct {
+	Root      string
+	Remote    string
+	TokenFile string
+}
+
+func (t Target) flags() string {
+	var f string
+	if t.Remote != "" {
+		f += " --remote " + ShellQuote(t.Remote) + " --token-file " + ShellQuote(t.TokenFile)
+	} else if t.Root != "" {
+		f += " --root " + ShellQuote(t.Root)
 	}
-	return cmd
+	return f
+}
+
+// ClaudeCommand is the shell command Claude Code runs for one event.
+// The token itself is never written into settings.json, only the
+// path of the file holding it.
+func ClaudeCommand(binary string, target Target, arg string) string {
+	return ShellQuote(binary) + claudeMarker + arg + target.flags()
 }
 
 // object is a JSON object that keeps its keys in file order, so
@@ -180,7 +197,7 @@ func stripOurs(raw json.RawMessage) ([]json.RawMessage, error) {
 // empty) with memport's hooks added (install=true) or removed. Any
 // existing memport entries are replaced, so running it twice is safe;
 // other keys and other hooks are left as they were.
-func UpdateClaudeSettings(settings []byte, binary, root string, install bool) ([]byte, error) {
+func UpdateClaudeSettings(settings []byte, binary string, target Target, install bool) ([]byte, error) {
 	top, err := parseObject(settings)
 	if err != nil {
 		return nil, fmt.Errorf("settings.json: %w", err)
@@ -196,7 +213,7 @@ func UpdateClaudeSettings(settings []byte, binary, root string, install bool) ([
 		}
 		if install {
 			g, _ := json.Marshal(map[string]any{
-				"hooks": []hookCmd{{Type: "command", Command: ClaudeCommand(binary, root, ev.Arg), Timeout: ev.Timeout}},
+				"hooks": []hookCmd{{Type: "command", Command: ClaudeCommand(binary, target, ev.Arg), Timeout: ev.Timeout}},
 			})
 			groups = append(groups, g)
 		}

@@ -505,3 +505,5 @@ button.danger:hover { background: var(--red); color: #000; }
   text-align: left;
 }
 .logout-form button:hover { color: var(--text); background: var(--bg-hover); }
+
+.notice pre { overflow-x: auto; white-space: pre; background: #000; border: 1px solid var(--border); padding: 0.6rem 0.75rem; font-size: 0.8rem; }

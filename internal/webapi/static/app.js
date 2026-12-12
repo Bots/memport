@@ -778,6 +778,21 @@ async function renderAccount() {
       </form>
     </section>
     <section class="card">
+      <h2>Connect your agents</h2>
+      <p class="muted">A token lets hooks or the CLI on your own machines save to and recall from this memory.
+        A <strong>capture</strong> token can only save turns and fetch context for a prompt, which is all the hooks need;
+        a <strong>full</strong> token can also list, search, export and delete. Revoke a token if a machine is lost.</p>
+      <div id="tok-list">${loading("loading...")}</div>
+      <form id="tok-form" class="field-row">
+        <label class="sr-only" for="tok-name">Token name</label>
+        <input id="tok-name" placeholder="name, e.g. work laptop" maxlength="80" required>
+        <label class="sr-only" for="tok-scope">Scope</label>
+        <select id="tok-scope"><option value="capture">capture</option><option value="full">full</option></select>
+        <button type="submit">New token</button>
+      </form>
+      <div id="tok-new" aria-live="polite"></div>
+    </section>
+    <section class="card">
       <h2>Sessions</h2>
       <p class="muted">Lost a device, or logged in somewhere you shouldn't have?</p>
       <button type="button" class="secondary" id="logout-all">Log out everywhere</button>
@@ -799,6 +814,40 @@ async function renderAccount() {
   // set from script: the CSP blocks inline style attributes
   const fill = document.getElementById("usage-fill");
   if (fill) fill.style.width = pct + "%";
+
+  loadTokens();
+  document.getElementById("tok-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const out = document.getElementById("tok-new");
+    try {
+      const r = await postJSON("/api/account/tokens", {
+        name: document.getElementById("tok-name").value,
+        scope: document.getElementById("tok-scope").value,
+      });
+      const base = r.base_url || location.origin;
+      const setup = `mkdir -p ~/.config/memport && umask 077 && cat > ~/.config/memport/token   # paste the token, then Ctrl-D
+memport hooks install claude-code --remote ${base} --token-file ~/.config/memport/token`;
+      out.innerHTML = `
+        <div class="notice" role="status">
+          <strong>Token "${escapeHtml(r.info.name)}" (${escapeHtml(r.info.scope)})</strong>
+          <p class="muted">Copy it now: it won't be shown again.</p>
+          <div class="field-row"><input class="mono" readonly id="tok-value" aria-label="Token">
+          <button type="button" id="tok-copy">Copy</button></div>
+          <p class="muted">On the machine running your agent:</p>
+          <pre class="mono" id="tok-setup"></pre>
+        </div>`;
+      document.getElementById("tok-value").value = r.token;
+      document.getElementById("tok-setup").textContent = setup;
+      document.getElementById("tok-copy").addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(r.token); } catch (_) { document.getElementById("tok-value").select(); document.execCommand("copy"); }
+        document.getElementById("tok-copy").textContent = "Copied";
+      });
+      ev.target.reset();
+      loadTokens();
+    } catch (e) {
+      out.innerHTML = errorBox(e);
+    }
+  });
 
   document.getElementById("pw-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -834,6 +883,29 @@ async function renderAccount() {
       out.hidden = false;
     }
   });
+}
+
+async function loadTokens() {
+  const box = document.getElementById("tok-list");
+  if (!box) return;
+  try {
+    const toks = await api("/api/account/tokens");
+    if (!toks.length) { box.innerHTML = `<p class="muted">No tokens yet.</p>`; return; }
+    box.innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>name</th><th>scope</th><th>created</th><th>last used</th><th><span class="sr-only">actions</span></th></tr></thead>
+      <tbody>${toks.map((t) => `<tr>
+        <td>${escapeHtml(t.name)}</td>
+        <td class="mono">${escapeHtml(t.scope)}</td>
+        <td class="muted nowrap">${escapeHtml(relTime(Date.parse(t.created) / 1000))}</td>
+        <td class="muted nowrap">${t.last_used ? escapeHtml(relTime(Date.parse(t.last_used) / 1000)) : "never"}</td>
+        <td><button type="button" class="link-btn" data-revoke="${t.id}" data-name="${escapeHtml(t.name)}">revoke</button></td>
+      </tr>`).join("")}</tbody></table></div>`;
+    box.querySelectorAll("[data-revoke]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm(`Revoke "${b.dataset.name}"? Agents using it stop saving at once.`)) return;
+      try { await sendJSON("DELETE", "/api/account/tokens/" + b.dataset.revoke); loadTokens(); }
+      catch (e) { b.title = e.message; }
+    }));
+  } catch (e) { box.innerHTML = errorBox(e); }
 }
 
 // ---------- admin (hosted mode) ----------

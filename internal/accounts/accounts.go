@@ -52,6 +52,16 @@ CREATE TABLE IF NOT EXISTS waitlist (
     status  TEXT NOT NULL DEFAULT 'pending',
     created INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    scope      TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created    INTEGER NOT NULL,
+    last_used  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tokens_user ON api_tokens(user_id);
 CREATE TABLE IF NOT EXISTS links (
     token_hash TEXT PRIMARY KEY,
     purpose    TEXT NOT NULL,
@@ -62,12 +72,14 @@ CREATE TABLE IF NOT EXISTS links (
 `
 
 var (
-	ErrBadLogin     = errors.New("wrong email or password")
-	ErrBadLink      = errors.New("this link is invalid, used or expired")
-	ErrExists       = errors.New("an account with that email already exists")
-	ErrBadEmail     = errors.New("that doesn't look like an email address")
-	ErrNoSuchUser   = errors.New("no such account")
-	ErrWaitlistFull = errors.New("the waitlist is full right now; try again later")
+	ErrBadLogin      = errors.New("wrong email or password")
+	ErrBadLink       = errors.New("this link is invalid, used or expired")
+	ErrExists        = errors.New("an account with that email already exists")
+	ErrBadEmail      = errors.New("that doesn't look like an email address")
+	ErrNoSuchUser    = errors.New("no such account")
+	ErrWaitlistFull  = errors.New("the waitlist is full right now; try again later")
+	ErrBadToken      = errors.New("invalid or revoked token")
+	ErrTooManyTokens = errors.New("too many tokens; revoke one first")
 )
 
 // MaxPendingWaitlist caps unreviewed waitlist entries, so a script

@@ -145,6 +145,51 @@ func readStdin() string {
 	return string(b)
 }
 
+// hookBackend is where a hook's memory lives: a local root, or a
+// memport-web server reached with an API token.
+type hookBackend interface {
+	Capture(text, entity, source string) (hooks.CaptureResult, error)
+	RecallContext(query string, topK int, minScore float32) (string, error)
+	Close() error
+}
+
+type localBackend struct{ mem *memory.PortableMemory }
+
+func (l localBackend) Capture(text, entity, source string) (hooks.CaptureResult, error) {
+	return hooks.Capture(l.mem, text, entity, source)
+}
+func (l localBackend) RecallContext(q string, k int, min float32) (string, error) {
+	return hooks.RecallContext(l.mem, q, k, min)
+}
+func (l localBackend) Close() error { return l.mem.Close() }
+
+type remoteBackend struct{ *hooks.Remote }
+
+func (remoteBackend) Close() error { return nil }
+
+// backendFlags adds --root, --remote and --token-file to a hook
+// command. MEMPORT_REMOTE and MEMPORT_TOKEN_FILE are the defaults, so
+// an agent can be pointed at a server through its environment alone.
+func backendFlags(fs *flag.FlagSet) func() hookBackend {
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	remote := fs.String("remote", os.Getenv("MEMPORT_REMOTE"), "memport-web server URL instead of a local root (env MEMPORT_REMOTE)")
+	tokenFile := fs.String("token-file", os.Getenv("MEMPORT_TOKEN_FILE"), "file holding the API token for --remote (env MEMPORT_TOKEN_FILE)")
+	return func() hookBackend {
+		if *remote != "" {
+			r, err := hooks.LoadRemote(*remote, *tokenFile)
+			if err != nil {
+				hookFail(err)
+			}
+			return remoteBackend{r}
+		}
+		mem, err := openMem(*rootArg)
+		if err != nil {
+			hookFail(err)
+		}
+		return localBackend{mem}
+	}
+}
+
 func cmdHook(args []string) {
 	if len(args) < 1 {
 		fail(fmt.Errorf("usage: memport hook capture|recall|claude-code <event>"))
@@ -152,33 +197,27 @@ func cmdHook(args []string) {
 	switch args[0] {
 	case "capture":
 		fs := flag.NewFlagSet("hook capture", flag.ExitOnError)
-		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		open := backendFlags(fs)
 		source := fs.String("source", "hook", "where this came from, e.g. agent:<session>")
 		entity := fs.String("entity", "self", "who/what this is about")
 		parseFlags(fs, args[1:])
 		text := readStdin()
-		mem, err := openMem(*rootArg)
-		if err != nil {
-			hookFail(err)
-		}
-		defer mem.Close()
-		if _, err := hooks.Capture(mem, text, *entity, *source); err != nil {
+		b := open()
+		defer b.Close()
+		if _, err := b.Capture(text, *entity, *source); err != nil {
 			hookFail(err)
 		}
 
 	case "recall":
 		fs := flag.NewFlagSet("hook recall", flag.ExitOnError)
-		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		open := backendFlags(fs)
 		topK := fs.Int("top-k", 5, "max matches per tier")
 		minScore := fs.Float64("min-score", hooks.DefaultMinScore, "drop vector hits scoring below this")
 		parseFlags(fs, args[1:])
 		query := readStdin()
-		mem, err := openMem(*rootArg)
-		if err != nil {
-			hookFail(err)
-		}
-		defer mem.Close()
-		out, err := hooks.RecallContext(mem, query, *topK, float32(*minScore))
+		b := open()
+		defer b.Close()
+		out, err := b.RecallContext(query, *topK, float32(*minScore))
 		if err != nil {
 			hookFail(err)
 		}
@@ -199,7 +238,7 @@ func cmdHook(args []string) {
 // added to the model's context.
 func cmdHookClaude(args []string) {
 	fs := flag.NewFlagSet("hook claude-code", flag.ExitOnError)
-	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	open := backendFlags(fs)
 	parseFlags(fs, args)
 	if fs.NArg() < 1 {
 		fail(fmt.Errorf("usage: memport hook claude-code prompt|stop|pre-compact"))
@@ -213,12 +252,9 @@ func cmdHookClaude(args []string) {
 
 	switch event {
 	case "prompt":
-		mem, err := openMem(*rootArg)
-		if err != nil {
-			hookFail(err)
-		}
-		defer mem.Close()
-		out, err := hooks.RecallContext(mem, in.Prompt, 5, hooks.DefaultMinScore)
+		b := open()
+		defer b.Close()
+		out, err := b.RecallContext(in.Prompt, 5, hooks.DefaultMinScore)
 		if err != nil {
 			hookFail(err)
 		}
@@ -237,27 +273,24 @@ func cmdHookClaude(args []string) {
 		if strings.TrimSpace(in.LastAssistantMessage) != "" {
 			assistant = in.LastAssistantMessage
 		}
-		capture(*rootArg, hooks.Turn(user, assistant), source)
+		capture(open, hooks.Turn(user, assistant), source)
 
 	case "pre-compact":
 		tail, err := hooks.Tail(in.TranscriptPath, 6)
 		if err != nil {
 			hookFail(err)
 		}
-		capture(*rootArg, tail, source+":pre-compact")
+		capture(open, tail, source+":pre-compact")
 
 	default:
 		fail(fmt.Errorf("unknown Claude Code event %q (want prompt|stop|pre-compact)", event))
 	}
 }
 
-func capture(root, text, source string) {
-	mem, err := openMem(root)
-	if err != nil {
-		hookFail(err)
-	}
-	defer mem.Close()
-	if _, err := hooks.Capture(mem, text, "self", source); err != nil {
+func capture(open func() hookBackend, text, source string) {
+	b := open()
+	defer b.Close()
+	if _, err := b.Capture(text, "self", source); err != nil {
 		hookFail(err)
 	}
 }
@@ -266,17 +299,45 @@ func capture(root, text, source string) {
 
 func cmdHooks(args []string) {
 	if len(args) < 2 || (args[0] != "install" && args[0] != "uninstall") {
-		fail(fmt.Errorf("usage: memport hooks install|uninstall claude-code|hermes [--dry-run]"))
+		fail(fmt.Errorf("usage: memport hooks install|uninstall claude-code|hermes [--root DIR | --remote URL --token-file FILE] [--dry-run]"))
 	}
 	install := args[0] == "install"
 	fs := flag.NewFlagSet("hooks", flag.ExitOnError)
 	rootArg := fs.String("root", "", "memory root to bake into the hooks (default: $MEMPORT_HOME or ~/.memport at run time)")
+	remote := fs.String("remote", "", "send memory to this memport-web server instead of a local root")
+	tokenFile := fs.String("token-file", "", "with --remote: file holding an API token (chmod 600)")
+	noCheck := fs.Bool("no-check", false, "with --remote: don't test the connection first")
 	settingsPath := fs.String("settings", "", "Claude Code settings file (default ~/.claude/settings.json)")
 	dryRun := fs.Bool("dry-run", false, "print what would be written, change nothing")
 	parseFlags(fs, args[2:])
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fail(err)
+	}
+
+	target := hooks.Target{Root: *rootArg}
+	if install && *remote != "" {
+		if *rootArg != "" {
+			fail(fmt.Errorf("--root and --remote don't mix: pick a local root or a server"))
+		}
+		tf, err := filepath.Abs(*tokenFile)
+		if *tokenFile == "" || err != nil {
+			fail(fmt.Errorf("--remote needs --token-file: save a token from the server's Account page in a file only you can read"))
+		}
+		r, err := hooks.LoadRemote(*remote, tf)
+		if err != nil {
+			fail(err)
+		}
+		if hooks.TokenFileTooOpen(tf) {
+			fail(fmt.Errorf("%s is readable by other users; run: chmod 600 %s", tf, hooks.ShellQuote(tf)))
+		}
+		if !*noCheck && !*dryRun {
+			if err := r.Check(); err != nil {
+				fail(fmt.Errorf("connection check failed: %w", err))
+			}
+			fmt.Printf("connected to %s\n", strings.TrimRight(*remote, "/"))
+		}
+		target = hooks.Target{Remote: strings.TrimRight(*remote, "/"), TokenFile: tf}
 	}
 
 	switch args[1] {
@@ -296,7 +357,7 @@ func cmdHooks(args []string) {
 		if err != nil && !os.IsNotExist(err) {
 			fail(err)
 		}
-		updated, err := hooks.UpdateClaudeSettings(old, binary, *rootArg, install)
+		updated, err := hooks.UpdateClaudeSettings(old, binary, target, install)
 		if err != nil {
 			fail(err)
 		}
@@ -322,6 +383,9 @@ func cmdHooks(args []string) {
 		}
 
 	case "hermes":
+		if target.Remote != "" {
+			fail(fmt.Errorf("for Hermes, install normally and set MEMPORT_REMOTE and MEMPORT_TOKEN_FILE in ~/.hermes/.env"))
+		}
 		dir := filepath.Join(home, ".hermes", "plugins", "memport")
 		if !install {
 			if *dryRun {

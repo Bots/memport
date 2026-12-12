@@ -101,6 +101,9 @@ func NewHosted(h *Hosted) (http.Handler, error) {
 	mux.HandleFunc("POST /api/account/password", h.withUser(h.handlePassword))
 	mux.HandleFunc("POST /api/account/logout-all", h.withUser(h.handleLogoutAll))
 	mux.HandleFunc("POST /api/account/delete", h.withUser(h.handleDeleteAccount))
+	mux.HandleFunc("GET /api/account/tokens", h.withUser(h.handleTokens))
+	mux.HandleFunc("POST /api/account/tokens", h.withUser(h.handleNewToken))
+	mux.HandleFunc("DELETE /api/account/tokens/{id}", h.withUser(h.handleRevokeToken))
 
 	mux.HandleFunc("GET /api/admin/waitlist", h.withAdmin(h.handleAdminWaitlist))
 	mux.HandleFunc("POST /api/admin/waitlist/{id}/approve", h.withAdmin(h.handleAdminApprove))
@@ -129,6 +132,10 @@ func isPublicHosted(r *http.Request) bool {
 // session for everything that isn't public.
 func (h *Hosted) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasBearer(r) {
+			h.gateToken(next, w, r)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if !sameOrigin(r) {
 				http.Error(w, "cross-origin request refused", http.StatusForbidden)
@@ -148,8 +155,68 @@ func (h *Hosted) gate(next http.Handler) http.Handler {
 	})
 }
 
+// gateToken handles requests that carry an API token. They need no
+// same-origin check (a browser never adds the header cross-site
+// without CORS, which is off), and cookies on them are ignored, so a
+// token request can never act as the browser session. Tokens reach
+// only memory endpoints, and resolve applies the token's scope.
+func (h *Hosted) gateToken(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, h.TrustProxy)
+	if h.lim.over("token-ip:"+ip, 20, 15*time.Minute) {
+		writeErr(w, http.StatusTooManyRequests, errors.New("too many bad tokens; try again later"))
+		return
+	}
+	if _, _, err := h.Accounts.TokenUser(bearer(r)); err != nil {
+		h.lim.add("token-ip:" + ip)
+		writeErr(w, http.StatusUnauthorized, errors.New("invalid or revoked token"))
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/api/account") || strings.HasPrefix(r.URL.Path, "/api/admin") {
+		writeErr(w, http.StatusForbidden, errors.New("API tokens can only reach memory endpoints"))
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+	}
+	next.ServeHTTP(w, r)
+}
+
+func hasBearer(r *http.Request) bool { return r.Header.Get("Authorization") != "" }
+
+func bearer(r *http.Request) string {
+	v := r.Header.Get("Authorization")
+	if len(v) > 7 && strings.EqualFold(v[:7], "bearer ") {
+		return strings.TrimSpace(v[7:])
+	}
+	return ""
+}
+
+// captureScopeRoutes: all a "capture" token may do (what hooks need).
+var captureScopeRoutes = map[string]bool{
+	"POST /api/hook/capture": true,
+	"POST /api/hook/recall":  true,
+}
+
+// principal is whose memory a request acts on: the bearer token's
+// account when the request has an Authorization header (cookies are
+// then ignored), else the session's. scope is "" for sessions.
+func (h *Hosted) principal(r *http.Request) (*accounts.User, string) {
+	if hasBearer(r) {
+		u, scope, err := h.Accounts.TokenUser(bearer(r))
+		if err != nil {
+			return nil, ""
+		}
+		return u, scope
+	}
+	return h.user(r), ""
+}
+
 // user returns the logged-in account, or nil (one indexed lookup).
+// Session only: account and admin endpoints never accept a token.
 func (h *Hosted) user(r *http.Request) *accounts.User {
+	if hasBearer(r) {
+		return nil
+	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return nil
@@ -162,9 +229,12 @@ func (h *Hosted) user(r *http.Request) *accounts.User {
 }
 
 func (h *Hosted) resolve(r *http.Request) (*Tenant, func(), int, error) {
-	u := h.user(r)
+	u, scope := h.principal(r)
 	if u == nil {
 		return nil, nil, http.StatusUnauthorized, errors.New("login required")
+	}
+	if scope == accounts.ScopeCapture && !captureScopeRoutes[r.Pattern] {
+		return nil, nil, http.StatusForbidden, errors.New("this token can only capture and recall; use a full token")
 	}
 	mem, release, err := h.Pool.Acquire(u.TenantID)
 	if err != nil {
@@ -179,7 +249,7 @@ func (h *Hosted) quotaGuard(r *http.Request, t *Tenant) (int, error) {
 	if r.Method != http.MethodPost || r.URL.Path == "/api/capture" || h.QuotaBytes <= 0 {
 		return 0, nil
 	}
-	u := h.user(r)
+	u, _ := h.principal(r)
 	if u == nil {
 		return http.StatusUnauthorized, errors.New("login required")
 	}
@@ -552,4 +622,44 @@ func (h *Hosted) handleAdminResetLink(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"email": u.Email, "link": h.link(token)})
+}
+
+// ---- API tokens (managed from a browser session only) -------------
+
+func (h *Hosted) handleTokens(w http.ResponseWriter, r *http.Request, u *accounts.User) {
+	toks, err := h.Accounts.Tokens(u.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toks)
+}
+
+func (h *Hosted) handleNewToken(w http.ResponseWriter, r *http.Request, u *accounts.User) {
+	var req struct {
+		Name  string `json:"name"`
+		Scope string `json:"scope"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`want {"name": ..., "scope": "capture"|"full"}`))
+		return
+	}
+	token, t, err := h.Accounts.NewToken(u.ID, req.Name, req.Scope)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "info": t, "base_url": h.BaseURL})
+}
+
+func (h *Hosted) handleRevokeToken(w http.ResponseWriter, r *http.Request, u *accounts.User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err == nil {
+		err = h.Accounts.RevokeToken(u.ID, id)
+	}
+	if err != nil {
+		writeErr(w, http.StatusNotFound, errors.New("no such token"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }

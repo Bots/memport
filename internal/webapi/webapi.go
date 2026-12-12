@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Bots/memport/internal/hooks"
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/structured"
 	"github.com/Bots/memport/internal/vectorstore"
@@ -52,6 +53,8 @@ var tenantRoutes = []struct {
 	{"DELETE /api/memories", apiMemoriesForgetSource},
 	{"POST /api/capture", apiCaptureSet},
 	{"GET /api/export", apiExport},
+	{"POST /api/hook/capture", apiHookCapture},
+	{"POST /api/hook/recall", apiHookRecall},
 }
 
 // resolver finds the memory for a request. done is called when the
@@ -384,4 +387,60 @@ func apiExport(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		w.Header().Set("Content-Disposition", `attachment; filename="memport-export.json"`)
 	}
 	writeJSON(w, http.StatusOK, b)
+}
+
+// ---- hooks over HTTP ------------------------------------------------
+// The same capture and recall the local `memport hook` commands do,
+// for hooks on other machines (memport hook --remote).
+
+func apiHookCapture(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	var req struct {
+		Text      string `json:"text"`
+		User      string `json:"user"`
+		Assistant string `json:"assistant"`
+		Entity    string `json:"entity"`
+		Source    string `json:"source"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`want {"user": ..., "assistant": ...} or {"text": ...}`))
+		return
+	}
+	text := req.Text
+	if text == "" {
+		text = hooks.Turn(req.User, req.Assistant)
+	}
+	source := strings.TrimSpace(req.Source)
+	if source == "" {
+		source = "remote-hook"
+	}
+	res, err := hooks.Capture(t.Mem, text, req.Entity, source)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stored": res.Stored, "skipped": res.Skipped, "redacted": res.Redacted})
+}
+
+func apiHookRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	var req struct {
+		Prompt   string  `json:"prompt"`
+		K        int     `json:"k"`
+		MinScore float32 `json:"min_score"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`want {"prompt": ...}`))
+		return
+	}
+	if req.K <= 0 || req.K > 20 {
+		req.K = 5
+	}
+	if req.MinScore <= 0 {
+		req.MinScore = hooks.DefaultMinScore
+	}
+	ctx, err := hooks.RecallContext(t.Mem, req.Prompt, req.K, req.MinScore)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"context": ctx})
 }
