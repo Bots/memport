@@ -107,6 +107,10 @@
 }
 .terminal-body .p { color: var(--yellow); }
 .terminal-body .o { color: var(--text-dim); }
+.terminal-body .r { color: var(--text-faint); }
+.terminal-body .u { color: var(--text-dim); }
+.terminal-body .a { color: var(--text-dim); }
+.terminal-body .m { color: var(--yellow); }
 .cursor {
   display: inline-block;
   width: 0.55em;

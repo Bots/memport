@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>memport: bring your own memory</title>
-<meta name="description" content="Portable, local memory for AI agents. Plain files you own, shared by every model and agent you point at them. CLI, MCP server, TUI and web UI in one static Go binary.">
+<meta name="description" content="Memory for AI agents that keeps itself: agents capture what matters and recall it before they answer, in plain local files you own, shared by every model you switch to.">
 <meta name="theme-color" content="#000000">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/styles.css">
@@ -17,7 +17,7 @@
     <a href="/" class="brand"><span class="caret">&gt;</span> memport</a>
     <nav class="topnav" aria-label="Sections">
       <a href="#how">How it works</a>
-      <a href="#interfaces">Interfaces</a>
+      <a href="#capture">Capture</a>
       <a href="#install">Install</a>
       <a href="https://github.com/Bots/memport">GitHub</a>
     </nav>
@@ -31,9 +31,10 @@
       <p class="eyebrow mono">BYOM / bring your own memory</p>
       <h1>Switch models.<br>Keep your <span class="hl">memory</span>.</h1>
       <p class="lede">
-        Every AI product wants to own what it knows about you. memport is the
-        opposite bet: one memory, in plain local files, that any agent on any
-        model can pick up exactly where the last one left off.
+        Your agents keep it for you: they save what's worth keeping as you work
+        and recall it before they answer. No "remember this", no re-explaining.
+        It lives in plain local files you own, so the next agent, on any model,
+        picks up exactly where the last one left off.
       </p>
       <div class="cta-row">
         <a href="/app" class="btn btn-primary">Open your memory</a>
@@ -42,21 +43,21 @@
       <p class="live-stats mono" id="live-stats" hidden></p>
     </div>
 
-    <figure class="terminal" aria-label="Example memport session">
-      <div class="terminal-bar"><span class="mono">memport-tui</span><span class="mono muted">~/.memport</span></div>
-<pre class="terminal-body"><span class="p">&gt;</span> remember my favorite editor is neovim
-<span class="o">fact(s) stored:</span>
-<span class="o">  self.favorite_editor = neovim</span>
-<span class="o">stored (1 chunk(s) embedded for semantic recall)</span>
+    <figure class="terminal" aria-label="Example: two agents sharing memport, nobody asks them to remember">
+      <div class="terminal-bar"><span class="mono">two agents, one memory</span><span class="mono muted">~/.memport</span></div>
+<pre class="terminal-body"><span class="r">-- mon / agent A, via MCP ----------------</span>
+<span class="u">you  </span> btw I'm on neovim now. anyway, the CI
+       test on the api repo keeps flaking
+<span class="m">       &#8627; memport_remember</span><span class="o">  (the agent's own call)</span>
+<span class="a">agent</span> Looks like a race in the cache warmup.
 
-<span class="p">&gt;</span> recall what is my favorite editor
-<span class="o">Known facts:</span>
-<span class="o">- self.favorite_editor = </span><span class="y">neovim</span>
-
-<span class="o">Related memories:</span>
-<span class="o">- (0.80) my favorite editor is neovim</span>
-
-<span class="p">&gt;</span> <span class="cursor"></span></pre>
+<span class="r">-- fri / agent B, new model, via hooks ----</span>
+<span class="u">you  </span> set up my editor for the api repo
+<span class="m">       &#8627; recalled before the reply</span>
+<span class="o">         (0.41) "...on neovim now... api repo</span>
+<span class="o">                 CI test keeps flaking..."</span>
+<span class="a">agent</span> Here's a neovim + gopls setup for it.
+       Did the warmup fix land? <span class="cursor"></span></pre>
     </figure>
   </div>
 </section>
@@ -64,16 +65,16 @@
 <section class="pillars">
   <div class="wrap pillar-grid">
     <div class="pillar">
+      <h3>Nobody says "remember"</h3>
+      <p>Hooked into your agent, every turn is captured and relevant memory is recalled before each reply. Over MCP, the agent saves and looks things up on its own.</p>
+    </div>
+    <div class="pillar">
       <h3>Files you own</h3>
-      <p>SQLite and markdown in <code>~/.memport</code>. Formats that will still open in twenty years, whichever AI company still exists.</p>
+      <p>SQLite and markdown in <code>~/.memport</code>, in one static Go binary. Formats that will still open in twenty years.</p>
     </div>
     <div class="pillar">
       <h3>Any model, any agent</h3>
-      <p>Point today's agent at the directory. Point next month's at the same one. It reads the index and recent log and it's caught up.</p>
-    </div>
-    <div class="pillar">
-      <h3>One static binary</h3>
-      <p>Pure Go, no cgo, no venv, no npm. <code>CGO_ENABLED=0</code> builds clean, and the web UI is embedded in it.</p>
+      <p>Every agent you point at the same directory shares one memory. Switch models next month and nothing starts over.</p>
     </div>
   </div>
 </section>
@@ -82,7 +83,7 @@
   <div class="wrap">
     <p class="section-kicker mono">01 / how it works</p>
     <h2>Three tiers, one router.</h2>
-    <p class="section-lede">Each write is routed to where it belongs. Everything lands in the vector tier at minimum, so nothing is silently dropped when a heuristic misses.</p>
+    <p class="section-lede">Whatever your agents capture is routed to where it belongs, automatically. Everything lands in the vector tier at minimum, so nothing is silently dropped when a heuristic misses.</p>
 
     <div class="tier-grid">
       <article class="tier">
@@ -125,22 +126,33 @@ self.favorite_editor = neovim</pre>
   </div>
 </section>
 
-<section id="interfaces" class="section">
+<section id="capture" class="section">
   <div class="wrap">
-    <p class="section-kicker mono">02 / interfaces</p>
-    <h2>Four ways in. One memory behind them.</h2>
-    <p class="section-lede">The CLI, MCP server, TUI and web UI are thin shells over the same <code>PortableMemory</code>. No parallel code paths, no behaviour drift.</p>
+    <p class="section-kicker mono">02 / capture</p>
+    <h2>It fills itself in.</h2>
+    <p class="section-lede">Wire memport into your agent once. From then on capture and recall happen on their own. The manual tools are there for when you want to look or nudge.</p>
 
     <div class="tabs" data-tabs>
-      <div class="tab-list" role="tablist" aria-label="Interfaces">
-        <button role="tab" aria-selected="true" aria-controls="tab-mcp" id="t-mcp">MCP</button>
-        <button role="tab" aria-selected="false" aria-controls="tab-cli" id="t-cli" tabindex="-1">CLI</button>
-        <button role="tab" aria-selected="false" aria-controls="tab-tui" id="t-tui" tabindex="-1">TUI</button>
-        <button role="tab" aria-selected="false" aria-controls="tab-web" id="t-web" tabindex="-1">Web</button>
+      <div class="tab-list" role="tablist" aria-label="Ways memory gets captured">
+        <button role="tab" aria-selected="true" aria-controls="tab-hooks" id="t-hooks">Agent hooks</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-mcp" id="t-mcp" tabindex="-1">MCP</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-manual" id="t-manual" tabindex="-1">By hand</button>
       </div>
 
-      <div class="tab-panel" role="tabpanel" id="tab-mcp" aria-labelledby="t-mcp">
-        <p>Add it to any MCP client. Point every agent at the same <code>MEMPORT_HOME</code> and they share one memory.</p>
+      <div class="tab-panel" role="tabpanel" id="tab-hooks" aria-labelledby="t-hooks">
+        <p><strong>Fully automatic.</strong> If your agent has lifecycle hooks, give it two: one after each turn, one before each reply. No tool calls, nothing for you or the model to remember to do. This is how memport runs as a Hermes memory provider.</p>
+<pre class="snippet"><span class="muted"># after every non-trivial turn (in the background)</span>
+memport remember --source agent:&lt;session&gt; "&lt;the user + assistant turn&gt;"
+
+<span class="muted"># before every reply: result goes into the prompt as context</span>
+memport recall "&lt;the new message&gt;"
+
+<span class="muted"># optional: before the agent compresses its context</span>
+memport remember --source agent:pre-compress "&lt;transcript tail&gt;"</pre>
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="tab-mcp" aria-labelledby="t-mcp" hidden>
+        <p><strong>Agent-driven.</strong> Add the MCP server and the agent decides when to save and when to look things up. memport's server instructions tell it to remember what's worth keeping and recall before answering, so you don't have to ask. How diligent it is depends on the model.</p>
 <pre class="snippet">{
   "mcpServers": {
     "memport": {
@@ -152,30 +164,16 @@ self.favorite_editor = neovim</pre>
         <p class="fine mono">tools: memport_remember / memport_recall / memport_set_fact / memport_get_fact / memport_stats</p>
       </div>
 
-      <div class="tab-panel" role="tabpanel" id="tab-cli" aria-labelledby="t-cli" hidden>
-        <p>Scriptable, one process per command.</p>
-<pre class="snippet">memport remember "my favorite editor is neovim"
-memport recall "what is my favorite editor"
-memport fact set self timezone MST
-memport stats
+      <div class="tab-panel" role="tabpanel" id="tab-manual" aria-labelledby="t-manual" hidden>
+        <p><strong>Optional.</strong> The same memory from a terminal or browser: look things up, pin a fact exactly, review wiki pages, export. Never required for capture.</p>
+<pre class="snippet">memport recall "what did we decide about the api repo"
+memport fact set self timezone MST     <span class="muted"># pin something exact</span>
+memport-tui                            <span class="muted"># same, interactively</span>
+memport-web                            <span class="muted"># dashboard, facts, wiki review</span>
 memport export backup.json</pre>
       </div>
-
-      <div class="tab-panel" role="tabpanel" id="tab-tui" aria-labelledby="t-tui" hidden>
-        <p>A plain scrolling transcript. Same grammar as the CLI, typed interactively.</p>
-<pre class="snippet">memport-tui
-&gt; remember my favorite editor is neovim
-&gt; recall what is my favorite editor
-&gt; stats</pre>
-      </div>
-
-      <div class="tab-panel" role="tabpanel" id="tab-web" aria-labelledby="t-web" hidden>
-        <p>Dashboard, recall, remember, facts, wiki browse and the review queue. Binds to <code>127.0.0.1</code> only.</p>
-<pre class="snippet">memport-web                  # http://127.0.0.1:7417
-memport-web --root /path --addr 127.0.0.1:8080</pre>
-        <p><a href="/app">Open the web UI &rarr;</a></p>
-      </div>
     </div>
+    <p class="fine">CLI, MCP server, TUI and web UI are thin shells over the same <code>PortableMemory</code>: no parallel code paths, no behaviour drift.</p>
   </div>
 </section>
 
@@ -198,13 +196,14 @@ memport stats
 <section id="install" class="section">
   <div class="wrap">
     <p class="section-kicker mono">04 / install</p>
-    <h2>Build it. Run it. Point an agent at it.</h2>
+    <h2>Build it. Wire it in once. Forget about it.</h2>
 <pre class="snippet big"><span class="muted"># fully static, no cgo anywhere in the dependency tree</span>
 git clone https://github.com/Bots/memport && cd memport
 CGO_ENABLED=0 go build -o bin/ ./cmd/...
 
-bin/memport remember "my favorite editor is neovim"
-bin/memport-web    <span class="muted"># then open http://127.0.0.1:7417</span></pre>
+<span class="muted"># then point your agent at it: MCP config above, or the two hooks</span>
+bin/memport-mcp
+bin/memport-web    <span class="muted"># see what it has captured: http://127.0.0.1:7417</span></pre>
     <div class="cta-row">
       <a href="/app" class="btn btn-primary">Open your memory</a>
       <a href="https://github.com/Bots/memport" class="btn btn-ghost">Source on GitHub</a>
