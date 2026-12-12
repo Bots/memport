@@ -258,3 +258,17 @@
   .snippet, .snippet.big { font-size: 0.74rem; }
   .cta-row .btn { flex: 1 1 auto; text-align: center; }
 }
+
+/* hosted: waitlist */
+.join-form { display: flex; flex-direction: column; gap: 0.5rem; border: 1px solid var(--border); padding: 1.5rem; }
+.join-form label { font-size: 0.85rem; color: var(--text-dim); }
+.join-form input {
+  background: #000; color: var(--text); border: 1px solid var(--border);
+  padding: 0.65rem 0.75rem; font: inherit; margin-bottom: 0.5rem;
+}
+.join-form input:focus { outline: 2px solid var(--yellow); outline-offset: 1px; }
+.join-form button { align-self: flex-start; margin-top: 0.25rem; }
+.join-result { margin: 0.5rem 0 0; font-size: 0.9rem; }
+.join-error { color: #ff6b5e; }
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+@media (max-width: 640px) { .join-form input { font-size: 16px; } }

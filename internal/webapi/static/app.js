@@ -9,6 +9,7 @@
 
 const app = document.getElementById("app");
 let wikiPagesCache = [];
+let session = null; // from /api/session: {auth, hosted, email, admin}
 
 const routes = {
   "#/": { title: "Dashboard", render: renderDashboard },
@@ -18,6 +19,8 @@ const routes = {
   "#/facts": { title: "Facts", render: renderFacts },
   "#/wiki": { title: "Wiki", render: renderWikiList },
   "#/review": { title: "Review", render: renderReview },
+  "#/account": { title: "Account", render: renderAccount },
+  "#/admin": { title: "Admin", render: renderAdmin },
 };
 
 // ---------- helpers ----------
@@ -127,7 +130,10 @@ function setHashQuery(path, params) {
 async function showLogoutIfAuth() {
   try {
     const s = await api("/api/session");
+    session = s;
     document.getElementById("logout-form").hidden = !s.auth;
+    document.getElementById("nav-account").hidden = !s.hosted;
+    document.getElementById("nav-admin").hidden = !s.admin;
   } catch (_) {
     // no session info: leave the logout button hidden
   }
@@ -139,7 +145,8 @@ async function refreshShell() {
     const s = await api("/api/stats");
     footer.innerHTML = `
       <div class="embedder"><span class="status-dot ${s.embedder.startsWith("ollama") ? "ok" : ""}" aria-hidden="true"></span>${escapeHtml(s.embedder)}</div>
-      <div title="memory root">${escapeHtml(s.root)}</div>`;
+      ${s.root ? `<div title="memory root">${escapeHtml(s.root)}</div>` : ""}
+      ${session && session.email ? `<div>${escapeHtml(session.email)}</div>` : ""}`;
   } catch (e) {
     footer.innerHTML = errorBox(e);
   }
@@ -731,6 +738,184 @@ async function loadReview() {
   }
 }
 
+// ---------- account (hosted mode) ----------
+
+function formatMB(bytes) {
+  return (bytes / (1 << 20)).toFixed(bytes < (10 << 20) ? 1 : 0) + " MB";
+}
+
+async function renderAccount() {
+  app.innerHTML = `<div class="page-head"><h1>Account</h1></div>${loading("loading...")}`;
+  let a;
+  try {
+    a = await api("/api/account");
+  } catch (e) {
+    app.innerHTML = `<div class="page-head"><h1>Account</h1></div>${errorBox(e)}`;
+    return;
+  }
+  const pct = a.quota_bytes ? Math.min(100, Math.round((a.usage_bytes / a.quota_bytes) * 100)) : 0;
+  app.innerHTML = `
+    <div class="page-head"><h1>Account</h1><span class="muted mono">${escapeHtml(a.email)}</span></div>
+    <section class="card">
+      <h2>Storage</h2>
+      <p class="mono">${formatMB(a.usage_bytes)} ${a.quota_bytes ? `of ${formatMB(a.quota_bytes)}` : "(no limit)"}</p>
+      ${a.quota_bytes ? `<div class="usage-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>` : ""}
+      <p class="muted">Your memory is stored on this server, separate from every other account. Only you can read it; the admin sees your email and this number.
+        <a href="/api/export" download>Export it</a> any time.</p>
+    </section>
+    <section class="card">
+      <h2>Change password</h2>
+      <form id="pw-form" class="stack">
+        <input type="email" value="${escapeHtml(a.email)}" autocomplete="username" hidden readonly>
+        <label for="pw-current">Current password</label>
+        <input type="password" id="pw-current" autocomplete="current-password" required>
+        <label for="pw-new">New password</label>
+        <input type="password" id="pw-new" autocomplete="new-password" minlength="12" required>
+        <p class="hint muted">At least 12 characters. Changing it logs out your other devices.</p>
+        <div><button type="submit">Change password</button></div>
+        <p id="pw-result" role="status" hidden></p>
+      </form>
+    </section>
+    <section class="card">
+      <h2>Sessions</h2>
+      <p class="muted">Lost a device, or logged in somewhere you shouldn't have?</p>
+      <button type="button" class="secondary" id="logout-all">Log out everywhere</button>
+    </section>
+    <section class="card danger-zone">
+      <h2>Delete account</h2>
+      <details>
+        <summary>Delete my account and everything in my memory</summary>
+        <form id="delete-form" class="stack">
+          <p>This removes your memory from this server for good: facts, memories and wiki. It can't be undone. <a href="/api/export" download>Export first</a> if you want a copy.</p>
+          <label for="delete-pw">Password</label>
+          <input type="password" id="delete-pw" autocomplete="current-password" required>
+          <div><button type="submit" class="danger">Delete my account</button></div>
+          <p class="error" id="delete-result" role="alert" hidden></p>
+        </form>
+      </details>
+    </section>`;
+
+  document.getElementById("pw-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const out = document.getElementById("pw-result");
+    out.hidden = false;
+    out.className = "";
+    try {
+      await postJSON("/api/account/password", {
+        current: document.getElementById("pw-current").value,
+        new: document.getElementById("pw-new").value,
+      });
+      out.textContent = "Password changed. Other devices are logged out.";
+      ev.target.reset();
+    } catch (e) {
+      out.textContent = e.message;
+      out.className = "error";
+    }
+  });
+  document.getElementById("logout-all").addEventListener("click", async () => {
+    if (!confirm("Log out of every device, including this one?")) return;
+    try { await postJSON("/api/account/logout-all", {}); } catch (_) {}
+    location.href = "/login";
+  });
+  document.getElementById("delete-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!confirm("Delete your account and all of its memory? This can't be undone.")) return;
+    const out = document.getElementById("delete-result");
+    try {
+      await postJSON("/api/account/delete", { password: document.getElementById("delete-pw").value });
+      location.href = "/";
+    } catch (e) {
+      out.textContent = e.message;
+      out.hidden = false;
+    }
+  });
+}
+
+// ---------- admin (hosted mode) ----------
+
+async function renderAdmin() {
+  app.innerHTML = `
+    <div class="page-head"><h1>Admin</h1></div>
+    <p class="muted">Accounts and the waitlist. Nobody's memory is visible from here.</p>
+    <section class="dash-section"><h2>Waitlist</h2><div id="adm-waitlist">${loading("loading...")}</div></section>
+    <div id="adm-link" aria-live="polite"></div>
+    <section class="dash-section"><h2>Accounts</h2><div id="adm-users">${loading("loading...")}</div></section>`;
+
+  function showLink(title, email, link) {
+    document.getElementById("adm-link").innerHTML = `
+      <div class="card notice" role="status">
+        <strong>${escapeHtml(title)} for ${escapeHtml(email)}</strong>
+        <p class="muted">Works once, for 7 days. Send it to them yourself; it isn't emailed.</p>
+        <div class="field-row"><input class="mono" readonly value="${escapeHtml(link)}" id="adm-link-input" aria-label="Link">
+        <button type="button" id="adm-copy">Copy</button></div>
+      </div>`;
+    const input = document.getElementById("adm-link-input");
+    document.getElementById("adm-copy").addEventListener("click", async () => {
+      input.select();
+      try { await navigator.clipboard.writeText(link); } catch (_) { document.execCommand("copy"); }
+      document.getElementById("adm-copy").textContent = "Copied";
+    });
+  }
+
+  async function loadWaitlist() {
+    const box = document.getElementById("adm-waitlist");
+    try {
+      const wl = await api("/api/admin/waitlist");
+      if (!wl.length) { box.innerHTML = emptyState("Nobody's waiting.", "Requests from the landing page show up here."); return; }
+      box.innerHTML = `<div class="table-wrap"><table>
+        <thead><tr><th>email</th><th>note</th><th>asked</th><th>status</th><th><span class="sr-only">actions</span></th></tr></thead>
+        <tbody>${wl.map((e) => `<tr>
+          <td>${escapeHtml(e.email)}</td>
+          <td class="value-cell">${escapeHtml(e.note)}</td>
+          <td class="muted nowrap">${escapeHtml(relTime(Date.parse(e.created) / 1000))}</td>
+          <td>${escapeHtml(e.status)}</td>
+          <td class="nowrap">${e.status === "pending" ? `
+            <button type="button" class="small" data-approve="${e.id}">Approve</button>
+            <button type="button" class="link-btn" data-decline="${e.id}">decline</button>` : ""}</td>
+        </tr>`).join("")}</tbody></table></div>`;
+      box.querySelectorAll("[data-approve]").forEach((b) => b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          const r = await postJSON(`/api/admin/waitlist/${b.dataset.approve}/approve`, {});
+          showLink("Invite link", r.email, r.link);
+          loadWaitlist();
+          loadUsers();
+        } catch (e) { b.disabled = false; b.title = e.message; }
+      }));
+      box.querySelectorAll("[data-decline]").forEach((b) => b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { await postJSON(`/api/admin/waitlist/${b.dataset.decline}/decline`, {}); loadWaitlist(); }
+        catch (e) { b.disabled = false; b.title = e.message; }
+      }));
+    } catch (e) { box.innerHTML = errorBox(e); }
+  }
+
+  async function loadUsers() {
+    const box = document.getElementById("adm-users");
+    try {
+      const users = await api("/api/admin/users");
+      box.innerHTML = `<div class="table-wrap"><table>
+        <thead><tr><th>email</th><th>since</th><th>storage</th><th>password set</th><th><span class="sr-only">actions</span></th></tr></thead>
+        <tbody>${users.map((u) => `<tr>
+          <td>${escapeHtml(u.email)}${u.is_admin ? ' <span class="chip mono">admin</span>' : ""}</td>
+          <td class="muted nowrap">${escapeHtml(relTime(Date.parse(u.created) / 1000))}</td>
+          <td class="mono nowrap">${formatMB(u.usage_bytes)}</td>
+          <td>${u.has_password ? "yes" : '<span class="muted">not yet</span>'}</td>
+          <td><button type="button" class="link-btn" data-reset="${u.id}">new password link</button></td>
+        </tr>`).join("")}</tbody></table></div>`;
+      box.querySelectorAll("[data-reset]").forEach((b) => b.addEventListener("click", async () => {
+        try {
+          const r = await postJSON(`/api/admin/users/${b.dataset.reset}/reset-link`, {});
+          showLink("Password link", r.email, r.link);
+        } catch (e) { b.title = e.message; }
+      }));
+    } catch (e) { box.innerHTML = errorBox(e); }
+  }
+
+  loadWaitlist();
+  loadUsers();
+}
+
 // ---------- router ----------
 
 function route() {
@@ -749,7 +934,6 @@ function route() {
 }
 
 window.addEventListener("hashchange", route);
-showLogoutIfAuth();
-refreshShell();
+showLogoutIfAuth().then(refreshShell);
 if (!location.hash) history.replaceState(null, "", "#/");
 route();

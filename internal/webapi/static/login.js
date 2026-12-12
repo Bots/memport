@@ -16,9 +16,30 @@
     locked: "Too many failed attempts. Try again in 15 minutes.",
   };
   const err = params.get("error");
-  if (err) {
+  function showError() {
+    if (!err) return;
     const el = document.getElementById("login-error");
     el.textContent = messages[err] || "Login failed.";
     el.hidden = false;
   }
+  showError();
+
+  // Hosted (multi-account) mode logs in with email + password.
+  fetch("/api/session").then((r) => r.json()).then((s) => {
+    if (!s.hosted) return;
+    const email = document.getElementById("email");
+    document.getElementById("email-row").hidden = false;
+    email.disabled = false;
+    email.required = true;
+    email.focus();
+    const lede = document.getElementById("login-lede");
+    lede.textContent = "Log in to your memory. No account yet? ";
+    const a = document.createElement("a");
+    a.href = "/#join";
+    a.textContent = "Request access";
+    lede.append(a, ".");
+    messages.bad = "Wrong email or password.";
+    messages.locked = "Too many failed attempts. Try again later.";
+    showError();
+  }).catch(() => {});
 })();

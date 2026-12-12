@@ -17,8 +17,70 @@ import (
 	"github.com/Bots/memport/internal/vectorstore"
 )
 
-type Handler struct {
+// Tenant is the one memory a request may touch. App handlers get it
+// as a parameter from the route wrapper and have no other way to
+// reach a memory: there is no package-level or server-wide memory to
+// fall back on, so a handler can't serve one tenant's data to another
+// by mistake.
+type Tenant struct {
 	Mem *memory.PortableMemory
+	// Hosted hides server-side details (filesystem paths) from
+	// responses.
+	Hosted bool
+}
+
+type tenantFunc func(w http.ResponseWriter, r *http.Request, t *Tenant)
+
+// tenantRoutes is every endpoint that reads or writes a memory. Each
+// is registered through a resolver that decides whose memory it is.
+var tenantRoutes = []struct {
+	pattern string
+	fn      tenantFunc
+}{
+	{"GET /api/stats", apiStats},
+	{"POST /api/remember", apiRemember},
+	{"GET /api/recall", apiRecall},
+	{"GET /api/facts", apiFactsList},
+	{"POST /api/facts", apiFactsSet},
+	{"DELETE /api/facts/{entity}/{key}", apiFactsDelete},
+	{"GET /api/wiki/pages", apiWikiPages},
+	{"GET /api/wiki/pages/{category}/{slug}", apiWikiPageDetail},
+	{"GET /api/wiki/review", apiWikiReview},
+	{"POST /api/wiki/confirm", apiWikiConfirm},
+	{"GET /api/memories", apiMemoriesRecent},
+	{"DELETE /api/memories/{id}", apiMemoryForget},
+	{"DELETE /api/memories", apiMemoriesForgetSource},
+	{"POST /api/capture", apiCaptureSet},
+	{"GET /api/export", apiExport},
+}
+
+// resolver finds the memory for a request. done is called when the
+// request finishes. A nil tenant with a nil error means "not logged
+// in"; status says what to answer.
+type resolver func(r *http.Request) (t *Tenant, done func(), status int, err error)
+
+func registerTenantRoutes(mux *http.ServeMux, resolve resolver, guard func(r *http.Request, t *Tenant) (int, error)) {
+	for _, rt := range tenantRoutes {
+		fn := rt.fn
+		mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) {
+			t, done, status, err := resolve(r)
+			if t == nil {
+				if err == nil {
+					err = errors.New("login required")
+				}
+				writeErr(w, status, err)
+				return
+			}
+			defer done()
+			if guard != nil {
+				if status, err := guard(r, t); err != nil {
+					writeErr(w, status, err)
+					return
+				}
+			}
+			fn(w, r, t)
+		})
+	}
 }
 
 // NewMux is NewHandler without auth: the local-only default.
@@ -30,34 +92,23 @@ func NewMux(mem *memory.PortableMemory) http.Handler {
 	return h
 }
 
-// NewHandler wires the JSON API under /api/ and serves the embedded
-// static frontend for everything else: the project landing page at
-// "/", the app itself at "/app". With auth non-nil, everything but
-// the landing page, login and /healthz needs a session.
+// NewHandler serves one memory: locally with no login (auth nil), or
+// behind the single-password login. The JSON API is under /api/, the
+// embedded frontend everywhere else: the landing page at "/", the app
+// at "/app". With auth, everything but the landing page, login and
+// /healthz needs a session. For many accounts see NewHosted.
 func NewHandler(mem *memory.PortableMemory, auth *Auth) (http.Handler, error) {
 	if auth != nil {
 		if err := auth.init(); err != nil {
 			return nil, err
 		}
 	}
-	h := &Handler{Mem: mem}
 	mux := http.NewServeMux()
+	single := &Tenant{Mem: mem}
+	registerTenantRoutes(mux, func(*http.Request) (*Tenant, func(), int, error) {
+		return single, func() {}, 0, nil
+	}, nil)
 
-	mux.HandleFunc("GET /api/stats", h.Stats)
-	mux.HandleFunc("POST /api/remember", h.Remember)
-	mux.HandleFunc("GET /api/recall", h.Recall)
-	mux.HandleFunc("GET /api/facts", h.FactsList)
-	mux.HandleFunc("POST /api/facts", h.FactsSet)
-	mux.HandleFunc("GET /api/wiki/pages", h.WikiPages)
-	mux.HandleFunc("GET /api/wiki/pages/{category}/{slug}", h.WikiPageDetail)
-	mux.HandleFunc("GET /api/wiki/review", h.WikiReview)
-	mux.HandleFunc("POST /api/wiki/confirm", h.WikiConfirm)
-	mux.HandleFunc("DELETE /api/facts/{entity}/{key}", h.FactsDelete)
-	mux.HandleFunc("GET /api/memories", h.MemoriesRecent)
-	mux.HandleFunc("DELETE /api/memories/{id}", h.MemoryForget)
-	mux.HandleFunc("DELETE /api/memories", h.MemoriesForgetSource)
-	mux.HandleFunc("POST /api/capture", h.CaptureSet)
-	mux.HandleFunc("GET /api/export", h.Export)
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"auth": auth != nil})
 	})
@@ -126,11 +177,14 @@ func writeErr(w http.ResponseWriter, status int, err error) {
 	writeJSON(w, status, map[string]string{"error": err.Error()})
 }
 
-func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
-	stats, err := h.Mem.Stats()
+func apiStats(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	stats, err := t.Mem.Stats()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
+	}
+	if t.Hosted {
+		stats.Root = ""
 	}
 	writeJSON(w, http.StatusOK, stats)
 }
@@ -141,7 +195,7 @@ type rememberRequest struct {
 	Source string `json:"source,omitempty"`
 }
 
-func (h *Handler) Remember(w http.ResponseWriter, r *http.Request) {
+func apiRemember(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	var req rememberRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -155,7 +209,7 @@ func (h *Handler) Remember(w http.ResponseWriter, r *http.Request) {
 	if source == "" {
 		source = "web"
 	}
-	result, err := h.Mem.Remember(req.Text, req.Entity, source)
+	result, err := t.Mem.Remember(req.Text, req.Entity, source)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -163,7 +217,7 @@ func (h *Handler) Remember(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (h *Handler) Recall(w http.ResponseWriter, r *http.Request) {
+func apiRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("q is required"))
@@ -175,7 +229,7 @@ func (h *Handler) Recall(w http.ResponseWriter, r *http.Request) {
 			topK = n
 		}
 	}
-	result, err := h.Mem.Recall(q, topK)
+	result, err := t.Mem.Recall(q, topK)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -183,11 +237,11 @@ func (h *Handler) Recall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (h *Handler) FactsList(w http.ResponseWriter, r *http.Request) {
+func apiFactsList(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	entity := r.URL.Query().Get("entity")
-	facts, err := h.Mem.Structured.AllFacts()
+	facts, err := t.Mem.Structured.AllFacts()
 	if entity != "" {
-		facts, err = h.Mem.Structured.EntityFacts(entity)
+		facts, err = t.Mem.Structured.EntityFacts(entity)
 	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -206,7 +260,7 @@ type factSetRequest struct {
 	Source string `json:"source,omitempty"`
 }
 
-func (h *Handler) FactsSet(w http.ResponseWriter, r *http.Request) {
+func apiFactsSet(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	var req factSetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -220,11 +274,11 @@ func (h *Handler) FactsSet(w http.ResponseWriter, r *http.Request) {
 	if source == "" {
 		source = "web"
 	}
-	if err := h.Mem.SetFact(req.Entity, req.Key, req.Value, source); err != nil {
+	if err := t.Mem.SetFact(req.Entity, req.Key, req.Value, source); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	fact, err := h.Mem.GetFact(req.Entity, req.Key)
+	fact, err := t.Mem.GetFact(req.Entity, req.Key)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -232,8 +286,8 @@ func (h *Handler) FactsSet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, fact)
 }
 
-func (h *Handler) FactsDelete(w http.ResponseWriter, r *http.Request) {
-	ok, err := h.Mem.DeleteFact(r.PathValue("entity"), r.PathValue("key"))
+func apiFactsDelete(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	ok, err := t.Mem.DeleteFact(r.PathValue("entity"), r.PathValue("key"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -247,14 +301,14 @@ func (h *Handler) FactsDelete(w http.ResponseWriter, r *http.Request) {
 
 // MemoriesRecent lists the newest stored memories, so what agents
 // captured can be checked: ?limit=N&source=<prefix>.
-func (h *Handler) MemoriesRecent(w http.ResponseWriter, r *http.Request) {
+func apiMemoriesRecent(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 500 {
 			limit = n
 		}
 	}
-	hits, err := h.Mem.Recent(limit, r.URL.Query().Get("source"))
+	hits, err := t.Mem.Recent(limit, r.URL.Query().Get("source"))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -265,13 +319,13 @@ func (h *Handler) MemoriesRecent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, hits)
 }
 
-func (h *Handler) MemoryForget(w http.ResponseWriter, r *http.Request) {
+func apiMemoryForget(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, errors.New("bad memory id"))
 		return
 	}
-	ok, err := h.Mem.Forget(id)
+	ok, err := t.Mem.Forget(id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -285,13 +339,13 @@ func (h *Handler) MemoryForget(w http.ResponseWriter, r *http.Request) {
 
 // MemoriesForgetSource deletes everything stored under one exact
 // source (?source=...), e.g. a whole agent session.
-func (h *Handler) MemoriesForgetSource(w http.ResponseWriter, r *http.Request) {
+func apiMemoriesForgetSource(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	source := r.URL.Query().Get("source")
 	if source == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("source is required"))
 		return
 	}
-	n, err := h.Mem.ForgetSource(source)
+	n, err := t.Mem.ForgetSource(source)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -300,7 +354,7 @@ func (h *Handler) MemoriesForgetSource(w http.ResponseWriter, r *http.Request) {
 }
 
 // CaptureSet pauses or resumes automatic capture: {"paused": true}.
-func (h *Handler) CaptureSet(w http.ResponseWriter, r *http.Request) {
+func apiCaptureSet(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	var req struct {
 		Paused *bool `json:"paused"`
 	}
@@ -308,20 +362,23 @@ func (h *Handler) CaptureSet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New(`want {"paused": true|false}`))
 		return
 	}
-	if err := h.Mem.SetCapturePaused(*req.Paused); err != nil {
+	if err := t.Mem.SetCapturePaused(*req.Paused); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"capture_paused": h.Mem.CapturePaused()})
+	writeJSON(w, http.StatusOK, map[string]bool{"capture_paused": t.Mem.CapturePaused()})
 }
 
 // Export serves the same bundle `memport export` writes, as a file
 // download. ?download=0 returns it inline instead (handy for curl).
-func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
-	b, err := h.Mem.Export()
+func apiExport(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	b, err := t.Mem.Export()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
+	}
+	if t.Hosted {
+		b.Root = ""
 	}
 	if r.URL.Query().Get("download") != "0" {
 		w.Header().Set("Content-Disposition", `attachment; filename="memport-export.json"`)

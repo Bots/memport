@@ -361,7 +361,7 @@ func (m *PortableMemory) Recall(query string, topK int) (RecallResult, error) {
 }
 
 type Stats struct {
-	Root             string   `json:"root"`
+	Root             string   `json:"root,omitempty"`
 	Facts            int      `json:"facts"`
 	Entities         []string `json:"entities"`
 	VectorChunks     int      `json:"vector_chunks"`

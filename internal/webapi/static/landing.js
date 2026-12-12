@@ -26,7 +26,53 @@
   });
 })();
 
-(async function liveStats() {
+(async function hostedOrStats() {
+  let session = null;
+  try {
+    const res = await fetch("/api/session");
+    if (res.ok) session = await res.json();
+  } catch (_) {}
+  if (session && session.hosted) {
+    // many accounts on this server: offer the waitlist, no instance stats
+    document.querySelectorAll("[data-hosted]").forEach((el) => { el.hidden = false; });
+    const cta = document.getElementById("top-cta");
+    if (cta && !session.logged_in) cta.textContent = "Log in";
+    joinForm();
+    return;
+  }
+  liveStats();
+})();
+
+function joinForm() {
+  const form = document.getElementById("join-form");
+  const out = document.getElementById("join-result");
+  if (!form) return;
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const data = new FormData(form);
+    const btn = form.querySelector("button");
+    btn.disabled = true;
+    out.hidden = false;
+    out.className = "join-result";
+    try {
+      const res = await fetch("/api/waitlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: data.get("email"), note: data.get("note"), website: data.get("website") }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "Something went wrong; try again.");
+      out.textContent = "Thanks, you're on the list. If you're let in, you'll get a link to set your password.";
+      form.reset();
+    } catch (e) {
+      out.textContent = e.message;
+      out.className = "join-result join-error";
+      btn.disabled = false;
+    }
+  });
+}
+
+async function liveStats() {
   const el = document.getElementById("live-stats");
   if (!el) return;
   try {
@@ -41,4 +87,4 @@
   } catch (_) {
     // not served by memport-web: no live stats, nothing to show
   }
-})();
+}

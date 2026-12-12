@@ -20,7 +20,7 @@ type ExportBundle struct {
 	Facts            []ExportFact `json:"facts"`
 	VectorChunkCount int          `json:"vector_chunk_count"`
 	WikiPageCount    int          `json:"wiki_page_count"`
-	Root             string       `json:"root"`
+	Root             string       `json:"root,omitempty"`
 }
 
 // Export builds the bundle. Shared by the CLI and the web API so the

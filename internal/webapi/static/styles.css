@@ -464,6 +464,16 @@ button.small { padding: 0.25rem 0.6rem; font-size: 0.8rem; margin-left: 0.5rem; 
   .capture-bar { flex-direction: column; align-items: stretch; }
 }
 
+/* ---------- account ---------- */
+
+.card h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+.usage-bar { height: 6px; background: var(--bg-hover); margin: 0.5rem 0 0.75rem; }
+.usage-bar span { display: block; height: 100%; background: var(--yellow); }
+.danger-zone { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+button.danger { background: transparent; color: var(--red); border: 1px solid var(--red); }
+button.danger:hover { background: var(--red); color: #000; }
+.error { color: var(--red); }
+
 /* ---------- login ---------- */
 
 .login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; }

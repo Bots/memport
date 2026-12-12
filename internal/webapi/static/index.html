@@ -19,9 +19,10 @@
       <a href="#how">How it works</a>
       <a href="#capture">Capture</a>
       <a href="#install">Install</a>
+      <a href="#join" data-hosted hidden>Request access</a>
       <a href="https://github.com/Bots/memport">GitHub</a>
     </nav>
-    <a href="/app" class="btn btn-primary btn-sm">Open app</a>
+    <a href="/app" class="btn btn-primary btn-sm" id="top-cta">Open app</a>
   </div>
 </header>
 
@@ -206,6 +207,26 @@ bin/memport-web    <span class="muted"># see what it has captured: http://127.0.
       <a href="/app" class="btn btn-primary">Open your memory</a>
       <a href="https://github.com/Bots/memport" class="btn btn-ghost">Source on GitHub</a>
     </div>
+  </div>
+</section>
+
+<section id="join" class="section" data-hosted hidden>
+  <div class="wrap split">
+    <div>
+      <p class="section-kicker mono">05 / hosted</p>
+      <h2>Want a memory here?</h2>
+      <p>This server hosts memport for a few people. Ask for an account and you'll get a personal link once you're let in. Each account's memory is its own: nobody else can see it, including the admin, who only sees email addresses and how much space each account uses.</p>
+      <p class="muted">Or skip the waiting: memport is one binary that runs on your own machine.</p>
+    </div>
+    <form id="join-form" class="join-form" novalidate>
+      <label for="join-email">Email</label>
+      <input type="email" id="join-email" name="email" autocomplete="email" required>
+      <label for="join-note">What would you use it with? <span class="muted">(optional)</span></label>
+      <input type="text" id="join-note" name="note" maxlength="500" autocomplete="off">
+      <div class="hp" aria-hidden="true"><label for="join-website">Leave this empty</label><input type="text" id="join-website" name="website" tabindex="-1" autocomplete="off"></div>
+      <button type="submit" class="btn btn-primary">Request access</button>
+      <p class="join-result" id="join-result" role="status" hidden></p>
+    </form>
   </div>
 </section>
 

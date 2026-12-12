@@ -11,12 +11,9 @@ package webapi
 
 import (
 	"crypto/hmac"
-	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -25,75 +22,26 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Bots/memport/internal/passhash"
 )
 
 const (
 	sessionCookie   = "memport_session"
-	hashScheme      = "pbkdf2-sha256"
-	hashIterations  = 600_000 // OWASP 2023 guidance for PBKDF2-HMAC-SHA256
-	hashSaltBytes   = 16
-	hashKeyBytes    = 32
 	maxFailures     = 5
 	failureWindow   = 15 * time.Minute
 	defaultTTL      = 30 * 24 * time.Hour
 	maxLoginBodyLen = 4 << 10
 )
 
-// HashPassword returns an encoded hash for Auth.PasswordHash:
-// pbkdf2-sha256$<iterations>$<salt b64>$<key b64>.
-func HashPassword(password string) (string, error) {
-	if len(password) < 12 {
-		return "", errors.New("password must be at least 12 characters")
-	}
-	salt := make([]byte, hashSaltBytes)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-	key, err := pbkdf2.Key(sha256.New, password, salt, hashIterations, hashKeyBytes)
-	if err != nil {
-		return "", err
-	}
-	enc := base64.RawStdEncoding
-	return fmt.Sprintf("%s$%d$%s$%s", hashScheme, hashIterations, enc.EncodeToString(salt), enc.EncodeToString(key)), nil
-}
+// HashPassword returns an encoded hash for Auth.PasswordHash.
+func HashPassword(password string) (string, error) { return passhash.Hash(password) }
 
 // ValidatePasswordHash checks that an encoded hash is well formed, so
 // a typo in the config fails at startup rather than at first login.
-func ValidatePasswordHash(encoded string) error {
-	_, _, _, err := parseHash(encoded)
-	return err
-}
+func ValidatePasswordHash(encoded string) error { return passhash.Validate(encoded) }
 
-func parseHash(encoded string) (iter int, salt, key []byte, err error) {
-	parts := strings.Split(encoded, "$")
-	if len(parts) != 4 || parts[0] != hashScheme {
-		return 0, nil, nil, fmt.Errorf("password hash must look like %s$<iter>$<salt>$<key> (make one with: memport-web hash-password)", hashScheme)
-	}
-	iter, err = strconv.Atoi(parts[1])
-	if err != nil || iter < 100_000 {
-		return 0, nil, nil, errors.New("password hash: bad or too-low iteration count")
-	}
-	enc := base64.RawStdEncoding
-	if salt, err = enc.DecodeString(parts[2]); err != nil {
-		return 0, nil, nil, errors.New("password hash: bad salt encoding")
-	}
-	if key, err = enc.DecodeString(parts[3]); err != nil || len(key) == 0 {
-		return 0, nil, nil, errors.New("password hash: bad key encoding")
-	}
-	return iter, salt, key, nil
-}
-
-func verifyPassword(encoded, password string) bool {
-	iter, salt, want, err := parseHash(encoded)
-	if err != nil {
-		return false
-	}
-	got, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
-	if err != nil {
-		return false
-	}
-	return subtle.ConstantTimeCompare(got, want) == 1
-}
+func verifyPassword(encoded, password string) bool { return passhash.Verify(encoded, password) }
 
 // Auth configures the login gate. A nil *Auth means no auth.
 type Auth struct {
