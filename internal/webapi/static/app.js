@@ -753,13 +753,14 @@ async function renderAccount() {
     app.innerHTML = `<div class="page-head"><h1>Account</h1></div>${errorBox(e)}`;
     return;
   }
-  const pct = a.quota_bytes ? Math.min(100, Math.round((a.usage_bytes / a.quota_bytes) * 100)) : 0;
+  let pct = a.quota_bytes ? Math.min(100, Math.round((a.usage_bytes / a.quota_bytes) * 100)) : 0;
+  if (a.usage_bytes > 0 && pct < 1) pct = 1; // a sliver, so non-empty never reads as zero
   app.innerHTML = `
     <div class="page-head"><h1>Account</h1><span class="muted mono">${escapeHtml(a.email)}</span></div>
     <section class="card">
       <h2>Storage</h2>
       <p class="mono">${formatMB(a.usage_bytes)} ${a.quota_bytes ? `of ${formatMB(a.quota_bytes)}` : "(no limit)"}</p>
-      ${a.quota_bytes ? `<div class="usage-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>` : ""}
+      ${a.quota_bytes ? `<div class="usage-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span id="usage-fill"></span></div>` : ""}
       <p class="muted">Your memory is stored on this server, separate from every other account. Only you can read it; the admin sees your email and this number.
         <a href="/api/export" download>Export it</a> any time.</p>
     </section>
@@ -794,6 +795,10 @@ async function renderAccount() {
         </form>
       </details>
     </section>`;
+
+  // set from script: the CSP blocks inline style attributes
+  const fill = document.getElementById("usage-fill");
+  if (fill) fill.style.width = pct + "%";
 
   document.getElementById("pw-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
