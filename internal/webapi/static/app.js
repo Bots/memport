@@ -301,7 +301,7 @@ async function renderRecall(params) {
     const out = document.getElementById("recall-results");
     out.innerHTML = loading("searching...");
     try {
-      const r = await api("/api/recall?q=" + encodeURIComponent(q));
+      const r = await postJSON("/api/recall", { q });
       out.innerHTML = renderRecallResult(r, q);
     } catch (e) {
       out.innerHTML = errorBox(e);
@@ -762,7 +762,7 @@ async function renderAccount() {
       <p class="mono">${formatMB(a.usage_bytes)} ${a.quota_bytes ? `of ${formatMB(a.quota_bytes)}` : "(no limit)"}</p>
       ${a.quota_bytes ? `<div class="usage-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span id="usage-fill"></span></div>` : ""}
       <p class="muted">Your memory is stored on this server, separate from every other account. Only you can read it; the admin sees your email and this number.
-        <a href="/api/export" download>Export it</a> any time.</p>
+        <a href="/api/export" download>Export it</a> any time. <a href="/privacy.html">Privacy</a>.</p>
     </section>
     <section class="card">
       <h2>Change password</h2>

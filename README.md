@@ -213,6 +213,16 @@ yellow), not used as decoration elsewhere.
 
 
 
+### Hosted mode (several people, one server)
+
+`memport-web --hosted --data DIR --base-url https://...` serves many
+accounts, each with its own memory: a waitlist, email + password
+logins, a per-account storage quota, an admin page that sees emails
+and sizes but no memory, and API tokens so hooks on other machines can
+save to it (`memport hooks install claude-code --remote URL
+--token-file FILE`). Backups: `memport-web admin backup`. Details,
+including what's isolated and how it's tested: [docs/hosted.md](docs/hosted.md).
+
 ## TUI
 
 A plain scrolling transcript, same look as the CLI output, no boxes

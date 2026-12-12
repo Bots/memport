@@ -41,6 +41,7 @@ var tenantRoutes = []struct {
 	{"GET /api/stats", apiStats},
 	{"POST /api/remember", apiRemember},
 	{"GET /api/recall", apiRecall},
+	{"POST /api/recall", apiRecall},
 	{"GET /api/facts", apiFactsList},
 	{"POST /api/facts", apiFactsSet},
 	{"DELETE /api/facts/{entity}/{key}", apiFactsDelete},
@@ -220,15 +221,30 @@ func apiRemember(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+// apiRecall takes ?q= (GET, handy for curl) or {"q": ..., "k": ...}
+// (POST, what the web app uses: the query then stays out of URLs,
+// proxy logs and browser history).
 func apiRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	q, rawK := r.URL.Query().Get("q"), r.URL.Query().Get("k")
+	if r.Method == http.MethodPost {
+		var req struct {
+			Q string `json:"q"`
+			K int    `json:"k"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, errors.New(`want {"q": ...}`))
+			return
+		}
+		q, rawK = req.Q, strconv.Itoa(req.K)
+	}
+	q = strings.TrimSpace(q)
 	if q == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("q is required"))
 		return
 	}
 	topK := 5
-	if raw := r.URL.Query().Get("k"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+	if rawK != "" {
+		if n, err := strconv.Atoi(rawK); err == nil && n > 0 && n <= 50 {
 			topK = n
 		}
 	}

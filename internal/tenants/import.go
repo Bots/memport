@@ -1,7 +1,6 @@
 package tenants
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -40,13 +39,7 @@ func (p *Pool) ImportRoot(src, tenantID string) error {
 			return err
 		}
 		found = true
-		db, err := sql.Open("sqlite", "file:"+from+"?mode=ro")
-		if err != nil {
-			return err
-		}
-		_, err = db.Exec(`VACUUM INTO ?`, filepath.Join(dst, f))
-		db.Close()
-		if err != nil {
+		if err := vacuumInto(from, filepath.Join(dst, f)); err != nil {
 			return fmt.Errorf("tenants: copy %s: %w", f, err)
 		}
 	}

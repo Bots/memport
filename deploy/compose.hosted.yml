@@ -1,0 +1,41 @@
+# memport in hosted (multi-account) mode. Replaces compose.yml when
+# switching over (docs/hosted.md); same container name, network and
+# hardening.
+#
+# Volumes:
+#   memport_hosted   /hosted  accounts.db + tenants/<id>/ (the live data)
+#   memport_backups  /backup  nightly snapshots (admin backup), which an
+#                             encrypted off-server copy then picks up
+#   memport_data     /data    the old single-user memory, read-only: the
+#                             source the owner's account was imported
+#                             from, kept for rollback
+name: memport
+
+services:
+  memport:
+    image: memport-web:${MEMPORT_TAG:?set MEMPORT_TAG}
+    container_name: memport
+    restart: unless-stopped
+    command: ["--hosted", "--data", "/hosted", "--base-url", "https://memport.botsone.dev"]
+    volumes:
+      - memport_hosted:/hosted
+      - memport_backups:/backup
+      - memport_data:/data:ro
+    expose:
+      - "7417"
+    networks:
+      - documint_default
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+
+volumes:
+  memport_hosted:
+  memport_backups:
+  memport_data:
+
+networks:
+  documint_default:
+    external: true

@@ -217,7 +217,11 @@ func serveHosted(addr, dataDir, baseURL string, quotaMB int64, trustProxy, secur
 // are one-time and expire in 7 days; send them yourself.
 func adminCmd(args []string) {
 	if len(args) < 1 {
-		log.Fatal("usage: memport-web admin add-user|reset-link|users --data DIR ...")
+		log.Fatal("usage: memport-web admin add-user|reset-link|users|backup --data DIR ...")
+	}
+	if args[0] == "backup" {
+		backupCmd(args[1:])
+		return
 	}
 	fs := flag.NewFlagSet("admin "+args[0], flag.ExitOnError)
 	dataDir := fs.String("data", "", "hosted data directory")
@@ -273,5 +277,39 @@ func adminCmd(args []string) {
 		}
 	default:
 		log.Fatalf("memport-web: unknown admin command %q", args[0])
+	}
+}
+
+// backupCmd snapshots a hosted data directory while the server runs,
+// then keeps only the newest --keep snapshots. Getting them off the
+// machine (encrypted) is a separate step: see docs/hosted.md.
+func backupCmd(args []string) {
+	fs := flag.NewFlagSet("admin backup", flag.ExitOnError)
+	dataDir := fs.String("data", "", "hosted data directory")
+	out := fs.String("out", "", "folder to put snapshots in (not inside --data)")
+	keep := fs.Int("keep", 7, "how many snapshots to keep in --out")
+	_ = fs.Parse(args)
+	if *dataDir == "" || *out == "" {
+		log.Fatal("usage: memport-web admin backup --data DIR --out DIR [--keep 7]")
+	}
+	d, _ := filepath.Abs(*dataDir)
+	o, _ := filepath.Abs(*out)
+	if o == d || strings.HasPrefix(o, d+string(filepath.Separator)) {
+		log.Fatal("memport-web: --out must be outside --data, or snapshots would be backed up into each other")
+	}
+	if _, err := os.Stat(filepath.Join(d, "accounts.db")); err != nil {
+		log.Fatalf("memport-web: %s has no accounts.db; is it a hosted data directory?", d)
+	}
+	rep, err := tenants.Snapshot(d, o, time.Now())
+	if err != nil {
+		log.Fatalf("memport-web: backup: %v", err)
+	}
+	fmt.Printf("snapshot %s: accounts + %d memory folders, %.1f MB\n", rep.Dir, rep.Tenants, float64(rep.Bytes)/(1<<20))
+	removed, err := tenants.Prune(o, *keep)
+	if err != nil {
+		log.Fatalf("memport-web: prune: %v", err)
+	}
+	for _, r := range removed {
+		fmt.Printf("removed old snapshot %s\n", r)
 	}
 }

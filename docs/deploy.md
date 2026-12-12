@@ -193,6 +193,8 @@ Then log in through a browser.
 - **Logs:** `docker logs -f memport`.
 - **Back up** the `memport_data` volume if the server copy is the
   master.
+- **Hosted (multi-account) mode:** see [hosted.md](hosted.md) for the
+  switch, accounts, tokens and backups.
 - **Remove:** delete `/opt/documint/caddy-sites/memport.caddy`, reload
   Caddy, then `docker compose down` in `~/memport` (add `-v` to delete
   the data too).

@@ -146,3 +146,18 @@ func TestHostedBadTokensAreRateLimited(t *testing.T) {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestRecallByPostKeepsQueryOutOfURL(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	e.fillA()
+	w := e.do(e.ca, "POST", "/api/recall", `{"q":"what is my favorite city","k":3}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "ALPHAville") {
+		t.Fatalf("POST recall: %d %s", w.Code, w.Body)
+	}
+	if w := e.do(e.ca, "GET", "/api/recall?q=favorite+city", ""); w.Code != 200 {
+		t.Fatalf("GET recall: %d", w.Code)
+	}
+	if w := e.do(e.cb, "POST", "/api/recall", `{"q":"what is my favorite city"}`); strings.Contains(w.Body.String(), "ALPHAville") {
+		t.Fatal("bob recalled alice's memory")
+	}
+}

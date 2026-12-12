@@ -272,3 +272,14 @@
 .join-error { color: #ff6b5e; }
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 @media (max-width: 640px) { .join-form input { font-size: 16px; } }
+
+/* privacy and other text pages */
+.prose { max-width: 44rem; }
+.prose h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.1; margin: 0.5rem 0 1rem; }
+.prose h2 { font-size: 1.2rem; margin: 2.25rem 0 0.6rem; }
+.prose p, .prose li { color: var(--text-dim); line-height: 1.6; }
+.prose li { margin: 0.4rem 0; }
+.prose strong { color: var(--text); }
+.prose a { color: var(--yellow); }
+.landing main.section { max-width: none; padding: 5rem 0; }
+@media (max-width: 640px) { .landing main.section { padding: 3.5rem 0; } }

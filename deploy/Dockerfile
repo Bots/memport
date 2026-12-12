@@ -4,6 +4,10 @@
 # no base image has to be pulled.
 FROM scratch
 COPY --chown=65532:65532 data/ /data/
+# hosted mode: accounts and per-account memory, and backup snapshots
+# (empty dirs, so fresh named volumes mounted here belong to 65532)
+COPY --chown=65532:65532 data/ /hosted/
+COPY --chown=65532:65532 data/ /backup/
 COPY memport-web /memport-web
 USER 65532:65532
 ENV MEMPORT_HOME=/data

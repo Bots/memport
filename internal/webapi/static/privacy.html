@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Privacy / memport</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/landing.css">
+</head>
+<body class="landing">
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a href="/" class="brand mono"><span class="caret">&gt;</span> memport</a>
+    <nav class="topnav" aria-label="Site"><a href="/">Home</a></nav>
+    <a href="/app" class="btn btn-primary btn-sm">Open app</a>
+  </div>
+</header>
+<main class="section">
+  <div class="wrap"><div class="prose">
+    <p class="section-kicker mono">privacy</p>
+    <h1>What this server keeps, and who can see it</h1>
+    <p class="muted">This covers the memport server you're on. If you run memport on your own machine, nothing leaves it and none of this applies.</p>
+
+    <h2>What's stored</h2>
+    <ul>
+      <li><strong>Your account:</strong> your email, a salted hash of your password (never the password), and hashes of your login sessions and API tokens (never the tokens).</li>
+      <li><strong>Your memory:</strong> what you and your agents save: memories, facts and wiki pages, in plain SQLite and markdown files in a folder that belongs to your account alone.</li>
+      <li><strong>The waitlist:</strong> the email and note you leave when asking for access. Declined requests are kept so the same address isn't asked about twice.</li>
+    </ul>
+
+    <h2>Secrets are scrubbed first</h2>
+    <p>Before anything is saved, memport replaces things that look like secrets (API keys, tokens, private keys, passwords in URLs or <code>password=</code> lines) with a marker like <code>[REDACTED:github-token]</code>. Hooks on your machine do this before sending, so those secrets never reach the server. It catches the common formats, not every possible one, so don't paste secrets into your agents on purpose.</p>
+
+    <h2>Who can see your memory</h2>
+    <ul>
+      <li><strong>You</strong>, logged in, and agents using a token you created.</li>
+      <li><strong>Not other accounts.</strong> Every request is tied to the account that made it, and there are tests that try to cross that line.</li>
+      <li><strong>Not the admin, through the app.</strong> The admin pages show emails, sign-up dates and how much space each account uses, nothing else.</li>
+      <li><strong>But be aware:</strong> your memory isn't encrypted with a key only you hold. The person who runs this server can technically read files on it, the way any server operator can. If that's not acceptable for what you store, run memport on your own machine instead: it's the same program.</li>
+    </ul>
+
+    <h2>What's not collected</h2>
+    <ul>
+      <li>No analytics, trackers, ads or third-party scripts. Pages load nothing from other sites.</li>
+      <li>One cookie: your login session. Nothing else.</li>
+      <li>The server doesn't log what you save or search for, or your tokens. Searches go in the request body, not the URL, so they stay out of proxy logs.</li>
+      <li>Your memory isn't used to train models, sold or shared. It's used only to answer your own recall requests.</li>
+    </ul>
+
+    <h2>Backups</h2>
+    <p>The server's data is backed up regularly so a disk failure doesn't lose your memory. Backups are kept for a limited time and then deleted.</p>
+
+    <h2>Export and delete</h2>
+    <ul>
+      <li><strong>Export</strong> everything any time from the app (Export JSON), or with a full token.</li>
+      <li><strong>Forget</strong> single memories, everything from one source, or single facts, from the Captured and Facts pages.</li>
+      <li><strong>Delete your account</strong> from the Account page. Your memory folder and account are removed from the server at once; copies in backups disappear when those backups expire.</li>
+      <li><strong>Pause capture</strong> any time; hooks then save nothing until you resume.</li>
+    </ul>
+
+    <h2>Where it runs</h2>
+    <p>On a rented server at Hetzner in the EU, behind HTTPS. The code is open: <a href="https://github.com/Bots/memport">github.com/Bots/memport</a>.</p>
+
+    <h2>Questions</h2>
+    <p>Ask the person who invited you; they run this server.</p>
+  </div></div>
+</main>
+<footer class="footer">
+  <div class="wrap footer-inner mono">
+    <span><span class="caret">&gt;</span> memport / MIT licensed</span>
+    <a href="/" class="muted">home</a>
+  </div>
+</footer>
+</body>
+</html>
