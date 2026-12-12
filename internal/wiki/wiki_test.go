@@ -177,3 +177,66 @@ func TestDeletePageMissingReturnsError(t *testing.T) {
 		t.Fatal("expected error deleting a page that doesn't exist")
 	}
 }
+
+func countHeading(raw, title string) int {
+	n := 0
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.TrimSpace(line) == "# "+title {
+			n++
+		}
+	}
+	return n
+}
+
+// Regression: rewriting a page (confirm/curate/merge) used to prepend
+// a fresh `# Title` to a body that already started with one, so every
+// review stacked another heading onto the page.
+func TestRewriteKeepsExactlyOneHeading(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := s.WritePageMeta("Some Page", "body text", "concepts", []string{"auto-filed"}, "src", map[string]string{"confidence": "low"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := s.UpdateFrontmatter("concepts", "some-page", map[string]string{"confidence": "high"}, []string{"human-confirmed"}); err != nil {
+			t.Fatalf("UpdateFrontmatter #%d: %v", i+1, err)
+		}
+	}
+	if err := s.AppendBody("concepts", "some-page", "merged content"); err != nil {
+		t.Fatalf("AppendBody: %v", err)
+	}
+	raw, _, err := s.ReadPage("concepts", "some-page")
+	if err != nil {
+		t.Fatalf("ReadPage: %v", err)
+	}
+	if got := countHeading(raw, "Some Page"); got != 1 {
+		t.Fatalf("want exactly 1 heading after rewrites, got %d:\n%s", got, raw)
+	}
+	if !strings.Contains(raw, "body text") || !strings.Contains(raw, "merged content") {
+		t.Fatalf("body content lost:\n%s", raw)
+	}
+}
+
+// A page already damaged by the old bug collapses back to one heading
+// the next time it's rewritten.
+func TestRewriteHealsDuplicatedHeadings(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := s.WritePageMeta("Dup", "# Dup\n\n# Dup\n\nreal body", "concepts", nil, "src", nil); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := s.UpdateFrontmatter("concepts", "dup", map[string]string{"confidence": "high"}, nil); err != nil {
+		t.Fatalf("UpdateFrontmatter: %v", err)
+	}
+	raw, _, _ := s.ReadPage("concepts", "dup")
+	if got := countHeading(raw, "Dup"); got != 1 {
+		t.Fatalf("want 1 heading, got %d:\n%s", got, raw)
+	}
+	if !strings.Contains(raw, "real body") {
+		t.Fatalf("body lost:\n%s", raw)
+	}
+}

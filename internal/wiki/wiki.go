@@ -182,6 +182,7 @@ func (s *Store) WritePageMeta(title, body, category string, tags []string, sourc
 		fmt.Fprintf(&fm, "%s: %s\n", k, meta[k])
 	}
 	fm.WriteString("---\n\n")
+	body = stripTitleHeading(body, title)
 	fmt.Fprintf(&fm, "# %s\n\n%s\n", title, body)
 
 	if err := os.WriteFile(pagePath, []byte(fm.String()), 0o644); err != nil {
@@ -201,6 +202,24 @@ func (s *Store) WritePageMeta(title, body, category string, tags []string, sourc
 		}
 	}
 	return pagePath, nil
+}
+
+// stripTitleHeading removes any leading `# <title>` lines (and the
+// blank lines around them) from body. WritePageMeta always writes the
+// heading itself, and rewrites (UpdateFrontmatter, AppendBody) pass the
+// stored body back in -- which already starts with that heading.
+// Stripping every leading copy also collapses pages that earlier
+// rewrites already left with duplicated headings.
+func stripTitleHeading(body, title string) string {
+	heading := "# " + strings.TrimSpace(title)
+	for {
+		trimmed := strings.TrimLeft(body, " \t\r\n")
+		line, rest, _ := strings.Cut(trimmed, "\n")
+		if strings.TrimSpace(line) != heading {
+			return trimmed
+		}
+		body = rest
+	}
 }
 
 func sortedKeys(m map[string]string) []string {
