@@ -108,6 +108,27 @@ sparingly as a trust signal (see Design below) rather than as
 wallpaper. Design plan and rationale live in
 `docs/web-frontend-plan.md`.
 
+### Running it on a server (login)
+
+On your own machine there's no login: it binds to `127.0.0.1` and
+the OS user is the boundary. To host it (behind a TLS reverse proxy),
+turn on the built-in password login:
+
+```bash
+memport-web hash-password                      # reads a password on stdin, prints a hash
+export MEMPORT_WEB_PASSWORD_HASH='pbkdf2-sha256$...'
+export MEMPORT_WEB_SESSION_KEY="$(openssl rand -base64 32)"   # optional: logins survive restarts
+memport-web --addr 127.0.0.1:7417 --trust-proxy
+```
+
+With a hash set, only the landing page, `/login` and `/healthz` are
+public; `/app` and all of `/api/` need a session (HttpOnly,
+SameSite=Lax, HMAC-signed, 30 days). Five wrong passwords lock that
+IP out for 15 minutes. memport-web refuses to listen on a
+non-loopback address without a hash. Cross-site POSTs are refused
+with or without a login. Server setup (container image, compose file, Caddy site
+block) is in `docs/deploy.md` and `deploy/`.
+
 ### Design
 
 True `#000000` background, flat colors, 1px hairline borders, no

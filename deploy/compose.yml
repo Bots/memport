@@ -1,0 +1,30 @@
+# memport on the shared Hetzner box, next to Documint. Lives in
+# ~deploy/memport (its own compose project) and joins Documint's network
+# so Documint's Caddy, which owns ports 80/443, can reach it as
+# memport:7417. Publishes no ports of its own.
+name: memport
+
+services:
+  memport:
+    image: memport-web:${MEMPORT_TAG:?set MEMPORT_TAG}
+    container_name: memport
+    restart: unless-stopped
+    env_file: ./web.env
+    volumes:
+      - memport_data:/data
+    expose:
+      - "7417"
+    networks:
+      - documint_default
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+
+volumes:
+  memport_data:
+
+networks:
+  documint_default:
+    external: true
