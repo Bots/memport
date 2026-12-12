@@ -355,3 +355,36 @@ func TestHostedRefusesCrossOriginWrites(t *testing.T) {
 		t.Errorf("cross-origin write -> %d", w.Code)
 	}
 }
+
+func TestLinkPreviewImageIsPublic(t *testing.T) {
+	check := func(name string, h http.Handler) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/og.png", nil))
+		if w.Code != 200 || w.Header().Get("Content-Type") != "image/png" || w.Body.Len() < 1000 {
+			t.Errorf("%s: GET /og.png -> %d %q (%d bytes)", name, w.Code, w.Header().Get("Content-Type"), w.Body.Len())
+		}
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+		for _, tag := range []string{`property="og:image" content="https://`, `og:image:width" content="1200"`, `name="twitter:card" content="summary_large_image"`} {
+			if !strings.Contains(w.Body.String(), tag) {
+				t.Errorf("%s: landing page missing %s", name, tag)
+			}
+		}
+	}
+	check("hosted", newHostedEnv(t, 0).h)
+	h, err := NewHandler(newTestMem(t), &Auth{PasswordHash: mustHash(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("password login", h)
+	check("local", NewMux(newTestMem(t)))
+}
+
+func mustHash(t *testing.T) string {
+	t.Helper()
+	h, err := HashPassword(testPW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}

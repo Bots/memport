@@ -160,7 +160,7 @@ func (a *Auth) clearFailures(ip string) {
 func isPublic(r *http.Request) bool {
 	p := r.URL.Path
 	switch p {
-	case "/", "/index.html", "/landing.css", "/landing.js", "/styles.css", "/favicon.svg",
+	case "/", "/index.html", "/landing.css", "/landing.js", "/styles.css", "/favicon.svg", "/og.png",
 		"/login", "/login.js", "/healthz":
 		return true
 	}
