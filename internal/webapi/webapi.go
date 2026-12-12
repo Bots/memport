@@ -20,9 +20,25 @@ type Handler struct {
 	Mem *memory.PortableMemory
 }
 
-// NewMux wires the JSON API under /api/ and serves the embedded
-// static frontend for everything else.
-func NewMux(mem *memory.PortableMemory) *http.ServeMux {
+// NewMux is NewHandler without auth: the local-only default.
+func NewMux(mem *memory.PortableMemory) http.Handler {
+	h, err := NewHandler(mem, nil)
+	if err != nil {
+		panic(err) // only auth config can fail, and there is none here
+	}
+	return h
+}
+
+// NewHandler wires the JSON API under /api/ and serves the embedded
+// static frontend for everything else: the project landing page at
+// "/", the app itself at "/app". With auth non-nil, everything but
+// the landing page, login and /healthz needs a session.
+func NewHandler(mem *memory.PortableMemory, auth *Auth) (http.Handler, error) {
+	if auth != nil {
+		if err := auth.init(); err != nil {
+			return nil, err
+		}
+	}
 	h := &Handler{Mem: mem}
 	mux := http.NewServeMux()
 
@@ -35,9 +51,63 @@ func NewMux(mem *memory.PortableMemory) *http.ServeMux {
 	mux.HandleFunc("GET /api/wiki/pages/{category}/{slug}", h.WikiPageDetail)
 	mux.HandleFunc("GET /api/wiki/review", h.WikiReview)
 	mux.HandleFunc("POST /api/wiki/confirm", h.WikiConfirm)
+	mux.HandleFunc("GET /api/export", h.Export)
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"auth": auth != nil})
+	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+	})
+
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if auth == nil || auth.validSession(r) {
+			http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
+			return
+		}
+		serveStaticFile(w, r, "login.html")
+	})
+	if auth != nil {
+		mux.HandleFunc("POST /login", auth.handleLogin)
+		mux.HandleFunc("POST /logout", auth.handleLogout)
+	}
 
 	mux.Handle("/", StaticHandler())
-	return mux
+
+	var handler http.Handler = mux
+	if auth != nil {
+		handler = auth.wrap(handler)
+	} else {
+		handler = sameOriginWrites(handler)
+	}
+	return securityHeaders(handler), nil
+}
+
+// sameOriginWrites refuses cross-site POSTs even with no auth: a
+// local tool on 127.0.0.1 is still reachable from any web page the
+// user has open, so a random site must not be able to write facts.
+func sameOriginWrites(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hd := w.Header()
+		hd.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		hd.Set("X-Content-Type-Options", "nosniff")
+		hd.Set("X-Frame-Options", "DENY")
+		hd.Set("Referrer-Policy", "same-origin")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			hd.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -154,4 +224,18 @@ func (h *Handler) FactsSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, fact)
+}
+
+// Export serves the same bundle `memport export` writes, as a file
+// download. ?download=0 returns it inline instead (handy for curl).
+func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
+	b, err := h.Mem.Export()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if r.URL.Query().Get("download") != "0" {
+		w.Header().Set("Content-Disposition", `attachment; filename="memport-export.json"`)
+	}
+	writeJSON(w, http.StatusOK, b)
 }

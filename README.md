@@ -95,9 +95,15 @@ memport-web --root /path --addr 127.0.0.1:8080
 MEMPORT_HOME=/path memport-web
 ```
 
-Dashboard/stats, recall, remember, a facts browser, and the wiki
-(browse + review/confirm the auto-filed queue) -- all screens, all
-wired to the live API, pure black background with yellow used
+`/` is a project landing page (what memport is, the three tiers,
+the four interfaces, install) and the app itself lives at `/app`.
+The app has a dashboard (stats, quick recall, entity chips, review
+queue count), recall, remember, a facts browser, the wiki (browse,
+filter, review/confirm the auto-filed queue) and a JSON export
+download (`GET /api/export`, the same bundle `memport export`
+writes). Searches and filters live in the URL (`/app#/recall?q=...`),
+`/` focuses search, and the sidebar folds into a top bar on phones.
+All screens are wired to the live API, pure black background with yellow used
 sparingly as a trust signal (see Design below) rather than as
 wallpaper. Design plan and rationale live in
 `docs/web-frontend-plan.md`.

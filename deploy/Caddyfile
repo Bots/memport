@@ -1,0 +1,18 @@
+# Caddy site block for memport.botsone.dev. Caddy gets and renews the
+# TLS certificate itself once DNS points here and ports 80/443 are open.
+memport.botsone.dev {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# memport-web does the login itself (see docs/deploy.md); Caddy
+	# only terminates TLS and forwards to the loopback-only service.
+	reverse_proxy 127.0.0.1:7417
+
+	log {
+		output file /var/log/caddy/memport.log
+	}
+}

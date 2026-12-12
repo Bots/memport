@@ -1,29 +1,53 @@
 // memport-web frontend. No framework, no build step -- hand-written
 // DOM and fetch(), same spirit as the rest of memport. The sidebar
-// shell lives in index.html and is never re-rendered; each route
-// only owns #app.
+// shell lives in app.html and is never re-rendered; each route only
+// owns #app.
+//
+// Routes are hash-based and may carry a query string, so a search or
+// filter survives a refresh and can be bookmarked:
+//   #/recall?q=editor   #/facts?entity=self   #/wiki?filter=ci
 
 const app = document.getElementById("app");
 let wikiPagesCache = [];
 
 const routes = {
-  "#/": renderDashboard,
-  "#/recall": renderRecall,
-  "#/remember": renderRemember,
-  "#/facts": renderFacts,
-  "#/wiki": renderWikiList,
-  "#/review": renderReview,
+  "#/": { title: "Dashboard", render: renderDashboard },
+  "#/recall": { title: "Recall", render: renderRecall },
+  "#/remember": { title: "Remember", render: renderRemember },
+  "#/facts": { title: "Facts", render: renderFacts },
+  "#/wiki": { title: "Wiki", render: renderWikiList },
+  "#/review": { title: "Review", render: renderReview },
 };
+
+// ---------- helpers ----------
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
-  const body = await res.json();
+  if (res.status === 401) {
+    // session expired (or never existed): back to the login page
+    location.href = "/login?" + new URLSearchParams({ next: "/app" + location.hash });
+    throw new Error("login required");
+  }
+  let body;
+  try {
+    body = await res.json();
+  } catch (_) {
+    throw new Error(`${res.status} ${res.statusText || "bad response"}`);
+  }
   if (!res.ok) throw new Error(body.error || res.statusText);
   return body;
 }
 
+function postJSON(path, payload) {
+  return api(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
 }
@@ -33,259 +57,497 @@ function confidencePill(c) {
   return `<span class="pill pill-${escapeHtml(c)}">${escapeHtml(c)}</span>`;
 }
 
-async function loadSidebarFooter() {
+function loading(what) {
+  return `<p class="loading muted">${escapeHtml(what)}</p>`;
+}
+
+function errorBox(e) {
+  return `<p class="error" role="alert">${escapeHtml(e.message || e)}</p>`;
+}
+
+function emptyState(title, hint) {
+  return `<div class="empty"><p class="empty-title">${title}</p>${hint ? `<p class="muted">${hint}</p>` : ""}</div>`;
+}
+
+function wikiHref(category, slug) {
+  return `#/wiki/${encodeURIComponent(category)}/${encodeURIComponent(slug)}`;
+}
+
+// Excerpts come straight from the markdown body; show them as plain
+// text rather than leaking ** and [[...]] into the list.
+function plainExcerpt(md) {
+  return String(md || "")
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, slug, label) => (label || slug).trim())
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*[-*#]+\s*/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function relTime(unixSeconds) {
+  if (!unixSeconds) return "";
+  const s = Date.now() / 1000 - unixSeconds;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+function parseHash() {
+  const raw = location.hash || "#/";
+  const qi = raw.indexOf("?");
+  const path = qi === -1 ? raw : raw.slice(0, qi);
+  const params = new URLSearchParams(qi === -1 ? "" : raw.slice(qi + 1));
+  return { path, params };
+}
+
+// Update the query part of the hash without re-rendering the screen.
+function setHashQuery(path, params) {
+  const qs = new URLSearchParams(params).toString();
+  history.replaceState(null, "", path + (qs ? "?" + qs : ""));
+}
+
+// ---------- shell ----------
+
+async function showLogoutIfAuth() {
+  try {
+    const s = await api("/api/session");
+    document.getElementById("logout-form").hidden = !s.auth;
+  } catch (_) {
+    // no session info: leave the logout button hidden
+  }
+}
+
+async function refreshShell() {
   const footer = document.getElementById("sidebar-footer");
   try {
     const s = await api("/api/stats");
     footer.innerHTML = `
-      <div class="embedder">${escapeHtml(s.embedder)}</div>
-      <div>${escapeHtml(s.root)}</div>`;
+      <div class="embedder"><span class="status-dot ${s.embedder.startsWith("ollama") ? "ok" : ""}" aria-hidden="true"></span>${escapeHtml(s.embedder)}</div>
+      <div title="memory root">${escapeHtml(s.root)}</div>`;
   } catch (e) {
-    footer.innerHTML = `<span class="error">${escapeHtml(e.message)}</span>`;
+    footer.innerHTML = errorBox(e);
+  }
+  try {
+    const pending = await api("/api/wiki/review");
+    const badge = document.getElementById("review-count");
+    badge.textContent = pending.length;
+    badge.hidden = pending.length === 0;
+  } catch (_) {
+    // the review screen will show the error itself
   }
 }
 
-function setActiveNav(hash) {
-  const base = hash.startsWith("#/wiki") ? "#/wiki" : hash;
-  document.querySelectorAll("#nav a").forEach((a) => {
-    a.classList.toggle("active", a.dataset.route === base);
+function setActiveNav(path) {
+  const base = path.startsWith("#/wiki") ? "#/wiki" : path;
+  document.querySelectorAll("#nav a[data-route]").forEach((a) => {
+    const on = a.dataset.route === base;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
   });
 }
 
+function setNavOpen(open) {
+  document.getElementById("sidebar").classList.toggle("open", open);
+  document.getElementById("nav-toggle").setAttribute("aria-expanded", String(open));
+  document.getElementById("nav-toggle").textContent = open ? "Close" : "Menu";
+}
+
+document.getElementById("nav-toggle").addEventListener("click", () => {
+  setNavOpen(!document.getElementById("sidebar").classList.contains("open"));
+});
+
+// "/" jumps to search from anywhere (unless you're already typing).
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") setNavOpen(false);
+  if (ev.key !== "/" || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const tag = (document.activeElement && document.activeElement.tagName) || "";
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+  ev.preventDefault();
+  const box = document.querySelector("[data-search]");
+  if (box) box.focus();
+  else location.hash = "#/recall";
+});
+
+// ---------- dashboard ----------
+
 async function renderDashboard() {
-  app.innerHTML = "<h1>Dashboard</h1><p class=\"muted\">loading stats...</p>";
+  app.innerHTML = `
+    <div class="page-head"><h1>Dashboard</h1></div>
+    <form id="quick-recall" class="search-bar" role="search">
+      <input name="q" type="search" placeholder="recall anything..." aria-label="Recall" data-search autocomplete="off" required>
+      <button type="submit">Recall</button>
+    </form>
+    <div id="dash-body">${loading("loading stats...")}</div>`;
+  document.getElementById("quick-recall").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const q = new FormData(ev.target).get("q").trim();
+    if (q) location.hash = "#/recall?" + new URLSearchParams({ q });
+  });
+
+  const body = document.getElementById("dash-body");
   try {
-    const s = await api("/api/stats");
-    app.innerHTML = `
-      <h1>Dashboard</h1>
+    const [s, pending] = await Promise.all([
+      api("/api/stats"),
+      api("/api/wiki/review").catch(() => null),
+    ]);
+    const entities = s.entities || [];
+    const chips = entities.length
+      ? entities.map((e) => `<a class="chip mono" href="#/facts?${new URLSearchParams({ entity: e })}">${escapeHtml(e)}</a>`).join("")
+      : `<span class="muted">no entities yet</span>`;
+    const fallback = !s.embedder.startsWith("ollama");
+    const pendingCount = pending ? pending.length : null;
+
+    body.innerHTML = `
+      ${s.stale_model_chunks ? `
+        <div class="notice notice-warn" role="status">
+          <strong>${s.stale_model_chunks} stale chunk(s).</strong>
+          They were embedded with a different model than <span class="mono">${escapeHtml(s.embedder)}</span>,
+          so they recall poorly until re-embedded.
+        </div>` : ""}
       <div class="stat-grid">
-        <div class="stat">
+        <a class="stat stat-link" href="#/facts">
           <div class="label">Facts</div>
           <div class="value">${s.facts}</div>
-          <div class="sub">${escapeHtml((s.entities || []).join(", ") || "no entities yet")}</div>
-        </div>
+          <div class="sub">${entities.length} entit${entities.length === 1 ? "y" : "ies"}</div>
+        </a>
         <div class="stat">
           <div class="label">Vector chunks</div>
           <div class="value">${s.vector_chunks}</div>
           <div class="sub">${escapeHtml((s.vector_sources || []).join(", ") || "no sources yet")}</div>
         </div>
-        <div class="stat">
+        <a class="stat stat-link" href="#/wiki">
           <div class="label">Wiki pages</div>
           <div class="value">${s.wiki_pages}</div>
-          <div class="sub"><a href="#/wiki">browse &rarr;</a></div>
-        </div>
-        <div class="stat">
-          <div class="label">Embedder</div>
-          <div class="value" style="font-size:1rem">${escapeHtml(s.embedder)}</div>
-          <div class="sub">${s.stale_model_chunks ? `<span class="error">${s.stale_model_chunks} stale chunk(s)</span>` : "up to date"}</div>
-        </div>
+          <div class="sub">browse &rarr;</div>
+        </a>
+        <a class="stat stat-link ${pendingCount ? "stat-attn" : ""}" href="#/review">
+          <div class="label">Waiting on review</div>
+          <div class="value">${pendingCount ?? "-"}</div>
+          <div class="sub">${pendingCount ? "auto-filed pages need a human" : "queue is clear"}</div>
+        </a>
       </div>
-      <p class="muted mono" style="margin-top:1.5rem">root: ${escapeHtml(s.root)}</p>`;
+
+      <section class="dash-section">
+        <h2>Entities</h2>
+        <div class="chips">${chips}</div>
+      </section>
+
+      <section class="dash-section">
+        <h2>Embedder</h2>
+        <p class="mono">${escapeHtml(s.embedder)}</p>
+        ${fallback ? `<p class="muted">Using the zero-dependency fallback: recall matches shared words, not meaning.
+          Run <code>ollama pull nomic-embed-text</code> with Ollama running for real semantic recall.</p>`
+          : `<p class="muted">Local neural embeddings via Ollama.</p>`}
+      </section>
+
+      <section class="dash-section dash-foot">
+        <p class="muted mono">root: ${escapeHtml(s.root)}</p>
+        <a class="button-link secondary" href="/api/export" download>Export JSON</a>
+      </section>`;
   } catch (e) {
-    app.innerHTML = `<h1>Dashboard</h1><p class="error">${escapeHtml(e.message)}</p>`;
+    body.innerHTML = errorBox(e);
   }
 }
 
-async function renderRecall() {
+// ---------- recall ----------
+
+async function renderRecall(params) {
+  const initial = params.get("q") || "";
   app.innerHTML = `
-    <h1>Recall</h1>
-    <form id="recall-form">
-      <div class="field-row">
-        <input name="q" placeholder="what do you want to recall?" size="48" required>
-        <button type="submit">Search</button>
-      </div>
+    <div class="page-head"><h1>Recall</h1></div>
+    <form id="recall-form" class="search-bar" role="search">
+      <input name="q" type="search" placeholder="what do you want to recall?" aria-label="Recall query" data-search autocomplete="off" required value="${escapeHtml(initial)}">
+      <button type="submit">Search</button>
     </form>
-    <div id="recall-results"></div>`;
-  document.getElementById("recall-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const q = new FormData(ev.target).get("q");
+    <div id="recall-results" aria-live="polite">${initial ? "" : emptyState("Ask in plain words.", "Same grammar as <code>memport recall</code>: facts, related memories and wiki pages come back together.")}</div>`;
+
+  const form = document.getElementById("recall-form");
+  async function run(q) {
     const out = document.getElementById("recall-results");
-    out.innerHTML = "<p class=\"muted\">searching...</p>";
+    out.innerHTML = loading("searching...");
     try {
       const r = await api("/api/recall?q=" + encodeURIComponent(q));
-      out.innerHTML = renderRecallResult(r);
+      out.innerHTML = renderRecallResult(r, q);
     } catch (e) {
-      out.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+      out.innerHTML = errorBox(e);
     }
+  }
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const q = new FormData(form).get("q").trim();
+    if (!q) return;
+    setHashQuery("#/recall", { q });
+    run(q);
   });
+  const input = form.querySelector("input");
+  if (initial) run(initial);
+  else input.focus();
 }
 
-function renderRecallResult(r) {
-  const facts = (r.Facts || []).map(f => `<li class="mono">${escapeHtml(f.Entity)}.${escapeHtml(f.Key)} = ${escapeHtml(f.Value)}</li>`).join("");
-  const hits = (r.VectorHits || []).map(h => `<li><span class="mono muted">(${h.Score.toFixed(2)})</span> ${escapeHtml(h.Text)}</li>`).join("");
-  const wiki = (r.WikiMatches || []).map(w => `<li><a href="#/wiki/${encodeURIComponent(w.Category)}/${encodeURIComponent(w.Slug)}" class="mono">${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}</a> -- ${escapeHtml(w.Line)}</li>`).join("");
-  if (!facts && !hits && !wiki) return "<p class=\"muted\">(nothing found)</p>";
+function renderRecallResult(r, q) {
+  const facts = (r.Facts || []).map((f) => `<li class="mono"><span class="muted">${escapeHtml(f.Entity)}.</span>${escapeHtml(f.Key)} = <strong>${escapeHtml(f.Value)}</strong></li>`).join("");
+  const hits = (r.VectorHits || []).map((h) => `<li><span class="score mono">${h.Score.toFixed(2)}</span><span>${escapeHtml(h.Text)}</span></li>`).join("");
+  const wiki = (r.WikiMatches || []).map((w) => `<li><a href="${wikiHref(w.Category, w.Slug)}" class="mono">${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}</a> <span class="muted">${escapeHtml(w.Line)}</span></li>`).join("");
+  if (!facts && !hits && !wiki) {
+    return emptyState(`Nothing found for "${escapeHtml(q)}".`, `Try other words, or <a href="#/remember">remember something</a> first.`);
+  }
   return `
-    ${facts ? `<div class="card"><h3>Known facts</h3><ul>${facts}</ul></div>` : ""}
-    ${hits ? `<div class="card"><h3>Related memories</h3><ul>${hits}</ul></div>` : ""}
-    ${wiki ? `<div class="card"><h3>Wiki pages</h3><ul>${wiki}</ul></div>` : ""}`;
+    ${facts ? `<div class="card"><h3>Known facts</h3><ul class="plain">${facts}</ul></div>` : ""}
+    ${hits ? `<div class="card"><h3>Related memories</h3><ul class="plain hits">${hits}</ul></div>` : ""}
+    ${wiki ? `<div class="card"><h3>Wiki pages</h3><ul class="plain">${wiki}</ul></div>` : ""}`;
 }
+
+// ---------- remember ----------
 
 async function renderRemember() {
   app.innerHTML = `
-    <h1>Remember</h1>
-    <form id="remember-form">
-      <p><textarea name="text" rows="4" cols="56" placeholder="what do you want to remember?" required></textarea></p>
+    <div class="page-head"><h1>Remember</h1></div>
+    <form id="remember-form" class="stack">
+      <label for="remember-text">What should memport remember?</label>
+      <textarea id="remember-text" name="text" rows="5" placeholder="my favorite editor is neovim" required></textarea>
       <div class="field-row">
-        <input name="entity" placeholder="entity (defaults to self)" size="24">
+        <input name="entity" placeholder="entity (defaults to self)" aria-label="Entity" autocomplete="off">
         <button type="submit">Remember</button>
       </div>
+      <p class="hint muted">Ctrl/Cmd + Enter to submit. Short facts become structured; everything is embedded for recall.</p>
     </form>
-    <div id="remember-result"></div>`;
-  document.getElementById("remember-form").addEventListener("submit", async (ev) => {
+    <div id="remember-result" aria-live="polite"></div>`;
+  const form = document.getElementById("remember-form");
+  const textarea = form.querySelector("textarea");
+  textarea.focus();
+  textarea.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) form.requestSubmit();
+  });
+  form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const data = new FormData(ev.target);
+    const data = new FormData(form);
     const out = document.getElementById("remember-result");
-    out.innerHTML = "<p class=\"muted\">storing...</p>";
+    const btn = form.querySelector("button");
+    btn.disabled = true;
+    out.innerHTML = loading("storing...");
     try {
-      const r = await api("/api/remember", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: data.get("text"), entity: data.get("entity") }),
-      });
-      out.innerHTML = `<div class="card">
-        <p><strong>stored:</strong> ${r.stored}</p>
-        ${r.facts_written && r.facts_written.length ? `<p class="mono">facts written: ${r.facts_written.map(escapeHtml).join(", ")}</p>` : ""}
-        <p class="muted">vector chunks embedded: ${r.vector_chunks}</p>
-        ${r.wiki_suggested ? `<p>${confidencePill("low")} wiki page suggested: ${escapeHtml(r.wiki_title_hint || "(untitled)")}, needs review</p>` : ""}
+      const r = await postJSON("/api/remember", { text: data.get("text"), entity: data.get("entity") });
+      const facts = r.facts_written || [];
+      out.innerHTML = `<div class="card result">
+        <h3>Stored</h3>
+        <dl class="kv">
+          <dt>facts written</dt><dd class="mono">${facts.length ? facts.map(escapeHtml).join("<br>") : '<span class="muted">none</span>'}</dd>
+          <dt>vector chunks</dt><dd class="mono">${r.vector_chunks}</dd>
+          ${r.wiki_suggested ? `<dt>wiki</dt><dd>${confidencePill("low")} suggested: ${escapeHtml(r.wiki_title_hint || "(untitled)")} <a href="#/review">review &rarr;</a></dd>` : ""}
+        </dl>
       </div>`;
-      ev.target.reset();
+      form.reset();
+      textarea.focus();
+      refreshShell();
     } catch (e) {
-      out.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+      out.innerHTML = errorBox(e);
+    } finally {
+      btn.disabled = false;
     }
   });
 }
 
-async function renderFacts() {
+// ---------- facts ----------
+
+async function renderFacts(params) {
+  const initialEntity = params.get("entity") || "";
   app.innerHTML = `
-    <h1>Facts</h1>
-    <form id="facts-filter">
-      <div class="field-row">
-        <input name="entity" placeholder="filter by entity (optional)" size="20">
-        <button type="submit" class="secondary">Filter</button>
-      </div>
+    <div class="page-head"><h1>Facts</h1><span class="muted mono" id="facts-count"></span></div>
+    <form id="facts-filter" class="search-bar" role="search">
+      <input name="entity" placeholder="filter by entity" aria-label="Filter by entity" value="${escapeHtml(initialEntity)}" data-search autocomplete="off">
+      <button type="submit" class="secondary">Filter</button>
     </form>
-    <form id="facts-add">
-      <div class="field-row">
-        <input name="entity" placeholder="entity" size="12" required>
-        <input name="key" placeholder="key" size="16" required>
-        <input name="value" placeholder="value" size="20" required>
-        <button type="submit">Set</button>
-      </div>
-    </form>
-    <div id="facts-table" class="muted">loading...</div>`;
+    <details class="card add-fact">
+      <summary>Set a fact</summary>
+      <form id="facts-add">
+        <div class="field-row">
+          <input name="entity" placeholder="entity" aria-label="Entity" required value="${escapeHtml(initialEntity)}">
+          <input name="key" placeholder="key" aria-label="Key" required>
+          <input name="value" placeholder="value" aria-label="Value" required>
+          <button type="submit">Set</button>
+        </div>
+        <p class="hint muted">Same path as <code>memport fact set</code>. Setting an existing key overwrites it.</p>
+      </form>
+    </details>
+    <div id="facts-table" aria-live="polite">${loading("loading...")}</div>`;
 
   async function load(entity) {
     const table = document.getElementById("facts-table");
+    const count = document.getElementById("facts-count");
     try {
       const path = "/api/facts" + (entity ? "?entity=" + encodeURIComponent(entity) : "");
       const facts = await api(path);
-      if (!facts.length) { table.innerHTML = "<p class=\"muted\">no facts yet.</p>"; return; }
-      const rows = facts.map(f => `<tr><td>${escapeHtml(f.Entity)}</td><td>${escapeHtml(f.Key)}</td><td>${escapeHtml(f.Value)}</td><td class="muted">${escapeHtml(f.Source)}</td></tr>`).join("");
-      table.innerHTML = `<table><tr><th>entity</th><th>key</th><th>value</th><th>source</th></tr>${rows}</table>`;
+      count.textContent = facts.length ? `${facts.length} fact${facts.length === 1 ? "" : "s"}` : "";
+      if (!facts.length) {
+        table.innerHTML = entity
+          ? emptyState(`No facts for <span class="mono">${escapeHtml(entity)}</span>.`, `<a href="#/facts">Show all facts</a>`)
+          : emptyState("No facts yet.", `Set one above, or <a href="#/remember">remember</a> something like "my timezone is MST".`);
+        return;
+      }
+      const rows = facts.map((f) => `<tr>
+        <td><a href="#/facts?${new URLSearchParams({ entity: f.Entity })}">${escapeHtml(f.Entity)}</a></td>
+        <td>${escapeHtml(f.Key)}</td>
+        <td class="value-cell">${escapeHtml(f.Value)}</td>
+        <td class="muted">${escapeHtml(f.Source)}</td>
+        <td class="muted nowrap" title="${escapeHtml(f.Updated)}">${escapeHtml(relTime(Date.parse(f.Updated) / 1000))}</td>
+      </tr>`).join("");
+      table.innerHTML = `<div class="table-wrap"><table>
+        <thead><tr><th>entity</th><th>key</th><th>value</th><th>source</th><th>updated</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
     } catch (e) {
-      table.innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+      table.innerHTML = errorBox(e);
     }
   }
 
   document.getElementById("facts-filter").addEventListener("submit", (ev) => {
     ev.preventDefault();
-    load(new FormData(ev.target).get("entity"));
+    const entity = new FormData(ev.target).get("entity").trim();
+    setHashQuery("#/facts", entity ? { entity } : {});
+    load(entity);
   });
   document.getElementById("facts-add").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const data = new FormData(ev.target);
     try {
-      await api("/api/facts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ entity: data.get("entity"), key: data.get("key"), value: data.get("value") }),
-      });
-      ev.target.reset();
-      load();
+      await postJSON("/api/facts", { entity: data.get("entity"), key: data.get("key"), value: data.get("value") });
+      ev.target.querySelector('[name="key"]').value = "";
+      ev.target.querySelector('[name="value"]').value = "";
+      ev.target.querySelector('[name="key"]').focus();
+      load(new FormData(document.getElementById("facts-filter")).get("entity").trim());
+      refreshShell();
     } catch (e) {
-      document.getElementById("facts-table").innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+      document.getElementById("facts-table").innerHTML = errorBox(e);
     }
   });
 
-  load();
+  load(initialEntity);
 }
 
-async function renderWikiList() {
-  app.innerHTML = "<h1>Wiki</h1><p class=\"muted\">loading...</p>";
+// ---------- wiki ----------
+
+async function renderWikiList(params) {
+  app.innerHTML = `<div class="page-head"><h1>Wiki</h1></div>${loading("loading...")}`;
   try {
     const pages = await api("/api/wiki/pages");
     wikiPagesCache = pages;
     if (!pages.length) {
-      app.innerHTML = "<h1>Wiki</h1><p class=\"muted\">no wiki pages yet.</p>";
+      app.innerHTML = `<div class="page-head"><h1>Wiki</h1></div>` +
+        emptyState("No wiki pages yet.", "Long notes you remember are auto-filed here for review. Agents can also curate the markdown directly.");
       return;
     }
-    const byCategory = {};
-    for (const p of pages) {
-      (byCategory[p.category] = byCategory[p.category] || []).push(p);
+    const initial = params.get("filter") || "";
+    app.innerHTML = `
+      <div class="page-head"><h1>Wiki</h1><span class="muted mono">${pages.length} page${pages.length === 1 ? "" : "s"}</span></div>
+      <form class="search-bar" role="search" id="wiki-filter-form">
+        <input name="filter" type="search" placeholder="filter pages by title, slug or tag" aria-label="Filter wiki pages" data-search autocomplete="off" value="${escapeHtml(initial)}">
+      </form>
+      <div id="wiki-sections"></div>`;
+
+    const input = document.querySelector("#wiki-filter-form input");
+    function draw() {
+      const f = input.value.trim().toLowerCase();
+      const match = (p) => !f || [p.title, p.slug, p.category, ...(p.tags || [])].some((v) => (v || "").toLowerCase().includes(f));
+      const byCategory = {};
+      for (const p of pages.filter(match)) (byCategory[p.category] = byCategory[p.category] || []).push(p);
+      const cats = Object.keys(byCategory).sort();
+      document.getElementById("wiki-sections").innerHTML = cats.length
+        ? cats.map((cat) => `
+          <section class="wiki-cat">
+            <h2 class="cat-head mono">${escapeHtml(cat)} <span class="muted">${byCategory[cat].length}</span></h2>
+            <ul class="page-list">${byCategory[cat].map((p) => `
+              <li>
+                <a href="${wikiHref(p.category, p.slug)}" class="page-link">
+                  <span class="page-title">${escapeHtml(p.title || p.slug)} ${confidencePill(p.confidence)}</span>
+                  ${p.excerpt ? `<span class="page-excerpt">${escapeHtml(plainExcerpt(p.excerpt))}</span>` : ""}
+                  <span class="page-meta mono">${escapeHtml(p.slug)}${p.updated ? " / " + escapeHtml(p.updated) : ""}${(p.tags || []).length ? " / " + p.tags.map(escapeHtml).join(", ") : ""}</span>
+                </a>
+              </li>`).join("")}
+            </ul>
+          </section>`).join("")
+        : emptyState(`No pages match "${escapeHtml(input.value)}".`);
     }
-    const sections = Object.keys(byCategory).sort().map((cat) => {
-      const items = byCategory[cat].map((p) => `<li>
-        <a href="#/wiki/${encodeURIComponent(p.category)}/${encodeURIComponent(p.slug)}">${escapeHtml(p.title || p.slug)}</a>
-        ${confidencePill(p.confidence)}
-      </li>`).join("");
-      return `<h3>${escapeHtml(cat)}</h3><ul>${items}</ul>`;
-    }).join("");
-    app.innerHTML = `<h1>Wiki</h1>${sections}`;
+    input.addEventListener("input", () => {
+      const f = input.value.trim();
+      setHashQuery("#/wiki", f ? { filter: f } : {});
+      draw();
+    });
+    document.getElementById("wiki-filter-form").addEventListener("submit", (ev) => ev.preventDefault());
+    draw();
   } catch (e) {
-    app.innerHTML = `<h1>Wiki</h1><p class="error">${escapeHtml(e.message)}</p>`;
+    app.innerHTML = `<div class="page-head"><h1>Wiki</h1></div>${errorBox(e)}`;
   }
 }
 
-// Minimal markdown: headers, bold, [[wikilinks]] resolved against
-// wikiPagesCache, paragraphs. Not a full renderer -- memport's wiki
-// pages are plain, mechanically-generated markdown, not arbitrary
-// documents, so this covers what actually shows up in one.
+// Minimal markdown: headers, bold, lists, [[wikilinks]] resolved
+// against wikiPagesCache, paragraphs. Not a full renderer --
+// memport's wiki pages are plain, mechanically-generated markdown,
+// not arbitrary documents, so this covers what actually shows up.
 function renderMarkdownBody(raw, linkIndex) {
   let text = escapeHtml(raw || "");
   text = text.replace(/^### (.*)$/gm, "<h3>$1</h3>");
   text = text.replace(/^## (.*)$/gm, "<h2>$1</h2>");
   text = text.replace(/^# (.*)$/gm, "<h1>$1</h1>");
   text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/`([^`\n]+)`/g, "<code>$1</code>");
   text = text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, slug, label) => {
     slug = slug.trim();
     const display = (label || slug).trim();
     const target = linkIndex[slug];
-    if (target) {
-      return `<a href="#/wiki/${encodeURIComponent(target.category)}/${encodeURIComponent(target.slug)}">${display}</a>`;
-    }
-    return `<span title="page not found in wiki index">[[${display}]]</span>`;
+    if (target) return `<a href="${wikiHref(target.category, target.slug)}">${display}</a>`;
+    return `<span class="dead-link" title="page not found in wiki index">[[${display}]]</span>`;
   });
   return text.split(/\n\n+/).map((block) => {
     block = block.trim();
     if (!block) return "";
     if (block.startsWith("<h")) return block;
+    const lines = block.split("\n");
+    if (lines.every((l) => /^\s*[-*] /.test(l))) {
+      return `<ul>${lines.map((l) => `<li>${l.replace(/^\s*[-*] /, "")}</li>`).join("")}</ul>`;
+    }
     return `<p>${block.replace(/\n/g, "<br>")}</p>`;
   }).join("\n");
 }
 
+// Pages are written as "# Title\n\nbody"; the title is already the
+// screen's h1, so drop the duplicate heading from the rendered body.
+function stripTitleHeading(body, title) {
+  const m = String(body || "").match(/^\s*# (.*)\n+/);
+  if (m && title && m[1].trim() === title.trim()) return body.slice(m[0].length);
+  return body;
+}
+
 async function renderWikiDetail(category, slug) {
-  app.innerHTML = "<h1>Wiki</h1><p class=\"muted\">loading...</p>";
+  app.innerHTML = loading("loading...");
   try {
     if (!wikiPagesCache.length) wikiPagesCache = await api("/api/wiki/pages");
     const linkIndex = {};
     for (const p of wikiPagesCache) linkIndex[p.slug] = { category: p.category, slug: p.slug };
 
     const page = await api(`/api/wiki/pages/${encodeURIComponent(category)}/${encodeURIComponent(slug)}`);
-    const rendered = renderMarkdownBody(page.body, linkIndex);
+    document.title = `${page.title || slug} / memport`;
+    const fields = page.fields || {};
+    const meta = ["updated", "created", "sources"].filter((k) => fields[k])
+      .map((k) => `<span class="chip mono">${escapeHtml(k)}: ${escapeHtml(fields[k])}</span>`).join("");
+    const tags = (page.tags || []).map((t) => `<span class="chip mono">#${escapeHtml(t)}</span>`).join("");
     app.innerHTML = `
-      <a href="#/wiki" class="back-link">&larr; back to wiki</a>
-      <h1>${escapeHtml(page.title || slug)} ${confidencePill(page.confidence)}</h1>
-      <p class="muted mono">tags: ${escapeHtml((page.tags || []).join(", ") || "none")}</p>
-      <div class="card page-body">${rendered}</div>
+      <a href="#/wiki" class="back-link">&larr; wiki</a>
+      <div class="page-head wrap-head"><h1>${escapeHtml(page.title || slug)}</h1>${confidencePill(page.confidence)}</div>
+      <p class="muted mono crumbs">${escapeHtml(category)}/${escapeHtml(slug)}</p>
+      ${meta || tags ? `<div class="chips">${meta}${tags}</div>` : ""}
+      <article class="card page-body">${renderMarkdownBody(stripTitleHeading(page.body, page.title), linkIndex)}</article>
       <details><summary>raw markdown</summary><pre>${escapeHtml(page.body)}</pre></details>`;
   } catch (e) {
-    app.innerHTML = `<h1>Wiki</h1><p class="error">${escapeHtml(e.message)}</p>`;
+    app.innerHTML = `<a href="#/wiki" class="back-link">&larr; wiki</a>${errorBox(e)}`;
   }
 }
 
+// ---------- review ----------
+
 async function renderReview() {
-  app.innerHTML = "<h1>Review</h1><p class=\"muted\">loading...</p>";
+  app.innerHTML = `<div class="page-head"><h1>Review</h1></div>${loading("loading...")}`;
   await loadReview();
 }
 
@@ -293,57 +555,61 @@ async function loadReview() {
   try {
     const pending = await api("/api/wiki/review");
     if (!pending.length) {
-      app.innerHTML = "<h1>Review</h1><p class=\"muted\">nothing waiting on review.</p>";
+      app.innerHTML = `<div class="page-head"><h1>Review</h1></div>` +
+        emptyState("Nothing waiting on review.", "Auto-filed wiki pages show up here until a human confirms them.");
       return;
     }
     const cards = pending.map((p) => `
-      <div class="card">
-        <h3>${escapeHtml(p.Title || p.Slug)} ${confidencePill(p.Confidence)}</h3>
-        <p class="muted mono">
-          <a href="#/wiki/${encodeURIComponent(p.Category)}/${encodeURIComponent(p.Slug)}">${escapeHtml(p.Category)}/${escapeHtml(p.Slug)}</a>
-          -- ${p.AgeDays} day(s) old
-        </p>
+      <div class="card review-card">
+        <div class="review-main">
+          <h3><a href="${wikiHref(p.Category, p.Slug)}">${escapeHtml(p.Title || p.Slug)}</a> ${confidencePill(p.Confidence)}</h3>
+          <p class="muted mono">${escapeHtml(p.Category)}/${escapeHtml(p.Slug)} / ${p.AgeDays} day${p.AgeDays === 1 ? "" : "s"} old</p>
+        </div>
         <button class="confirm-btn" data-category="${escapeHtml(p.Category)}" data-slug="${escapeHtml(p.Slug)}">Confirm</button>
       </div>`).join("");
-    app.innerHTML = `<h1>Review</h1><p class="muted">${pending.length} page(s) still auto-filed, waiting on a human.</p>${cards}`;
+    app.innerHTML = `
+      <div class="page-head"><h1>Review</h1><span class="muted mono">${pending.length} pending</span></div>
+      <p class="muted">Auto-filed pages waiting on a human. Confirm is the only way a page reaches ${confidencePill("high")}.</p>
+      ${cards}`;
     document.querySelectorAll(".confirm-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         btn.disabled = true;
         btn.textContent = "confirming...";
         try {
-          await api("/api/wiki/confirm", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ category: btn.dataset.category, slug: btn.dataset.slug }),
-          });
-          loadReview();
+          await postJSON("/api/wiki/confirm", { category: btn.dataset.category, slug: btn.dataset.slug });
+          await loadReview();
+          refreshShell();
         } catch (e) {
           btn.disabled = false;
-          btn.textContent = "Confirm (failed, retry)";
+          btn.textContent = "Retry confirm";
+          btn.title = e.message;
         }
       });
     });
   } catch (e) {
-    app.innerHTML = `<h1>Review</h1><p class="error">${escapeHtml(e.message)}</p>`;
+    app.innerHTML = `<div class="page-head"><h1>Review</h1></div>${errorBox(e)}`;
   }
 }
 
+// ---------- router ----------
+
 function route() {
-  const hash = location.hash || "#/";
-  setActiveNav(hash);
-  const detailMatch = hash.match(/^#\/wiki\/([^/]+)\/([^/]+)$/);
+  const { path, params } = parseHash();
+  setActiveNav(path);
+  setNavOpen(false);
+  window.scrollTo(0, 0);
+  const detailMatch = path.match(/^#\/wiki\/([^/]+)\/([^/]+)$/);
   if (detailMatch) {
     renderWikiDetail(decodeURIComponent(detailMatch[1]), decodeURIComponent(detailMatch[2]));
     return;
   }
-  const render = routes[hash] || routes["#/"];
-  render();
+  const r = routes[path] || routes["#/"];
+  document.title = r.title === "Dashboard" ? "memport" : `${r.title} / memport`;
+  r.render(params);
 }
 
 window.addEventListener("hashchange", route);
-window.addEventListener("DOMContentLoaded", () => {
-  loadSidebarFooter();
-  route();
-});
-if (!location.hash) location.hash = "#/";
+showLogoutIfAuth();
+refreshShell();
+if (!location.hash) history.replaceState(null, "", "#/");
 route();

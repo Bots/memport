@@ -296,47 +296,10 @@ func cmdExport(root, path string) {
 	}
 	defer mem.Close()
 
-	type factEntry struct {
-		Entity  string  `json:"entity"`
-		Key     string  `json:"key"`
-		Value   string  `json:"value"`
-		Source  string  `json:"source"`
-		Updated float64 `json:"updated"`
-	}
-	type bundle struct {
-		Facts            []factEntry `json:"facts"`
-		VectorChunkCount int         `json:"vector_chunk_count"`
-		WikiPageCount    int         `json:"wiki_page_count"`
-		Root             string      `json:"root"`
-	}
-
-	entities, err := mem.Structured.AllEntities()
+	b, err := mem.Export()
 	if err != nil {
 		fail(err)
 	}
-	var facts []factEntry
-	for _, e := range entities {
-		fl, err := mem.Structured.EntityFacts(e)
-		if err != nil {
-			fail(err)
-		}
-		for _, f := range fl {
-			facts = append(facts, factEntry{
-				Entity: f.Entity, Key: f.Key, Value: f.Value,
-				Source: f.Source, Updated: float64(f.Updated.UnixNano()) / 1e9,
-			})
-		}
-	}
-	vecCount, err := mem.Vector.Count()
-	if err != nil {
-		fail(err)
-	}
-	pages, err := mem.Wiki.ListPages()
-	if err != nil {
-		fail(err)
-	}
-
-	b := bundle{Facts: facts, VectorChunkCount: vecCount, WikiPageCount: len(pages), Root: mem.Root}
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		fail(err)

@@ -118,7 +118,73 @@ func TestStaticFallbackServesIndex(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("status = %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), "<main id=\"app\">") {
-		t.Fatalf("expected index.html fallback, got: %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), `<main id="app"`) {
+		t.Fatalf("expected app shell fallback, got: %s", w.Body.String())
+	}
+}
+
+func TestRootServesLanding(t *testing.T) {
+	mux := NewMux(newTestMem(t))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != 200 {
+		t.Fatalf("status = %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "bring your own memory") || strings.Contains(body, `<main id="app"`) {
+		t.Fatalf("expected the landing page at /, got: %.200s", body)
+	}
+}
+
+func TestAppPathServesAppShell(t *testing.T) {
+	mux := NewMux(newTestMem(t))
+	for _, path := range []string{"/app", "/app/"} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatalf("%s: status = %d", path, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), `<main id="app"`) {
+			t.Fatalf("%s: expected app shell, got: %.200s", path, w.Body.String())
+		}
+	}
+}
+
+func TestStaticAssetsServed(t *testing.T) {
+	mux := NewMux(newTestMem(t))
+	for _, path := range []string{"/styles.css", "/landing.css", "/app.js", "/landing.js", "/favicon.svg"} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 || strings.Contains(w.Body.String(), "<!DOCTYPE html>") {
+			t.Fatalf("%s: status = %d, expected the asset itself not an HTML fallback", path, w.Code)
+		}
+	}
+}
+
+func TestExportHandler(t *testing.T) {
+	mux := NewMux(newTestMem(t))
+	body, _ := json.Marshal(map[string]string{"entity": "self", "key": "timezone", "value": "MST"})
+	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/facts", bytes.NewReader(body)))
+
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/export", nil))
+	if w.Code != 200 {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if cd := w.Header().Get("Content-Disposition"); !strings.Contains(cd, "attachment") {
+		t.Fatalf("expected a download, Content-Disposition = %q", cd)
+	}
+	var b memory.ExportBundle
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Facts) != 1 || b.Facts[0].Value != "MST" {
+		t.Fatalf("expected the one fact we set, got %+v", b.Facts)
+	}
+
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/export?download=0", nil))
+	if cd := w.Header().Get("Content-Disposition"); cd != "" {
+		t.Fatalf("download=0 should be inline, got Content-Disposition = %q", cd)
 	}
 }

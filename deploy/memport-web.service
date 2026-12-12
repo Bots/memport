@@ -1,0 +1,41 @@
+# systemd unit for memport-web on a server, behind a TLS reverse proxy.
+# Install: see docs/deploy.md. Secrets live in /etc/memport/web.env
+# (mode 0600, owned by root), never in this file.
+[Unit]
+Description=memport-web (memport web UI + landing page)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=memport
+Group=memport
+EnvironmentFile=/etc/memport/web.env
+Environment=MEMPORT_HOME=/var/lib/memport
+# Loopback only: the reverse proxy is the one public entry point.
+ExecStart=/usr/local/bin/memport-web --addr 127.0.0.1:7417 --trust-proxy
+Restart=on-failure
+RestartSec=3
+
+# Hardening: memport-web only needs its data dir and the network.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/memport
+StateDirectory=memport
+StateDirectoryMode=0700
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
