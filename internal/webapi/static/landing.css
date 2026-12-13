@@ -304,3 +304,32 @@
 .arch-legend .lg-y { border-color: var(--yellow); }
 .arch-legend .lg-dash { border-style: dashed; }
 .arch-legend .lg-arrow { border: 0; padding: 0; font-size: 1rem; }
+
+/* phone menu (no script needed to open it) */
+.mnav { display: none; position: relative; margin-left: auto; margin-right: 0.75rem; }
+.mnav summary { list-style: none; cursor: pointer; color: var(--text-dim); font-size: 0.9rem; padding: 0.4rem 0.6rem; border: 1px solid var(--border-strong); }
+.mnav summary::-webkit-details-marker { display: none; }
+.mnav[open] summary { color: var(--text); border-color: var(--yellow); }
+.mnav nav { position: absolute; right: 0; top: calc(100% + 0.5rem); background: var(--bg-raised); border: 1px solid var(--border-strong); display: flex; flex-direction: column; min-width: 12rem; z-index: 20; }
+.mnav nav a { color: var(--text); padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
+.mnav nav a:last-child { border-bottom: 0; }
+.mnav nav a:hover { color: var(--yellow); text-decoration: none; }
+
+/* the 30-second video */
+.watch { border: 1px solid var(--border); background: var(--bg-raised); padding: 0.75rem; }
+.watch-video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
+
+/* architecture: captions with a full-size link; walkthroughs folded */
+.arch-figure figcaption { display: flex; gap: 1rem; align-items: baseline; }
+.arch-figure figcaption a { margin-left: auto; text-transform: none; letter-spacing: 0; color: var(--yellow); }
+.arch-hint { display: none; color: var(--text-faint); }
+.arch-more { border-top: 1px solid var(--border); }
+.arch-more summary { cursor: pointer; padding: 0.9rem 1.5rem; color: var(--yellow); font-size: 0.9rem; list-style: none; }
+.arch-more summary::-webkit-details-marker { display: none; }
+.arch-more summary::before { content: "+ "; font-family: var(--font-mono); }
+.arch-more[open] summary::before { content: "\2212  "; }
+.arch-more .arch-explain { border-top: 0; padding-top: 0.25rem; }
+@media (max-width: 760px) { .arch-hint { display: inline; } }
+@media (max-width: 420px) { .terminal-body { font-size: 0.68rem; } }
+@media (max-width: 640px) { .mnav { display: block; } }
+.watch { max-width: 1040px; }

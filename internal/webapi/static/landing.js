@@ -80,6 +80,10 @@ function joinForm() {
   });
 }
 
+// phone menu: close it once a section is picked
+document.querySelectorAll(".mnav a").forEach((a) =>
+  a.addEventListener("click", () => a.closest("details")?.removeAttribute("open")));
+
 async function liveStats() {
   const el = document.getElementById("live-stats");
   if (!el) return;
@@ -89,8 +93,8 @@ async function liveStats() {
     const s = await res.json();
     const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
     el.innerHTML = `<span class="dot" aria-hidden="true"></span>
-      this instance: <b>${esc(s.facts)}</b> facts / <b>${esc(s.vector_chunks)}</b> chunks /
-      <b>${esc(s.wiki_pages)}</b> wiki pages / ${esc(s.embedder)}`;
+      this instance: <b>${esc(s.vector_chunks)}</b> memories /
+      <b>${esc(s.wiki_pages)}</b> notes / ${esc(s.embedder)}`;
     el.hidden = false;
   } catch (_) {
     // not served by memport-web: no live stats, nothing to show
