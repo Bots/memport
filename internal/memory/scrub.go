@@ -14,7 +14,7 @@ import (
 // ScrubFinding is one stored item that contains secrets. Preview is
 // the scrubbed text, so a report never repeats a secret.
 type ScrubFinding struct {
-	Tier    string   `json:"tier"` // vector | fact | wiki
+	Tier    string   `json:"tier"` // vector | wiki
 	Ref     string   `json:"ref"`  // "#42", "self.db_url", "wiki/entities/x.md"
 	Kinds   []string `json:"kinds"`
 	Preview string   `json:"preview"`
@@ -59,7 +59,7 @@ func preview(s string) string {
 // Scrub runs the secret scrubber over everything already stored,
 // which predates scrub-on-write. With DryRun it only reports.
 // Otherwise it first copies the originals to <root>/backups/, then
-// rewrites: chunks are re-embedded, facts keep their source, and a
+// rewrites: chunks are re-embedded and a
 // changed wiki page gets its index.md line rebuilt (the index keeps a
 // 100-char excerpt that can hold half a token the patterns miss).
 func (m *PortableMemory) Scrub(opts ScrubOptions) (ScrubReport, error) {
@@ -81,21 +81,6 @@ func (m *PortableMemory) Scrub(opts ScrubOptions) (ScrubReport, error) {
 		}
 		chunkFixes = append(chunkFixes, chunkFix{c.ID, r.Text})
 		rep.Findings = append(rep.Findings, ScrubFinding{Tier: "vector", Ref: fmt.Sprintf("#%d", c.ID), Kinds: r.Kinds, Preview: preview(r.Text)})
-	}
-
-	type factFix struct{ entity, key, value string }
-	var factFixes []factFix
-	facts, err := m.Structured.AllFacts()
-	if err != nil {
-		return rep, fmt.Errorf("memory: scrub: read facts: %w", err)
-	}
-	for _, f := range facts {
-		r := redact.Text(f.Value)
-		if !r.Changed() {
-			continue
-		}
-		factFixes = append(factFixes, factFix{f.Entity, f.Key, r.Text})
-		rep.Findings = append(rep.Findings, ScrubFinding{Tier: "fact", Ref: f.Entity + "." + f.Key, Kinds: r.Kinds, Preview: preview(r.Text)})
 	}
 
 	type fileFix struct{ path, text string }
@@ -132,7 +117,7 @@ func (m *PortableMemory) Scrub(opts ScrubOptions) (ScrubReport, error) {
 		fileFixes = nil
 	}
 
-	if opts.DryRun || (len(chunkFixes) == 0 && len(factFixes) == 0 && len(fileFixes) == 0) {
+	if opts.DryRun || (len(chunkFixes) == 0 && len(fileFixes) == 0) {
 		return rep, nil
 	}
 
@@ -142,9 +127,6 @@ func (m *PortableMemory) Scrub(opts ScrubOptions) (ScrubReport, error) {
 	}
 	if err := m.Vector.BackupTo(filepath.Join(backup, "vectors.db")); err != nil {
 		return rep, fmt.Errorf("memory: scrub: back up vectors.db: %w", err)
-	}
-	if err := m.Structured.BackupTo(filepath.Join(backup, "facts.db")); err != nil {
-		return rep, fmt.Errorf("memory: scrub: back up facts.db: %w", err)
 	}
 	for _, f := range fileFixes {
 		rel, _ := filepath.Rel(m.Wiki.Path, f.path)
@@ -165,11 +147,6 @@ func (m *PortableMemory) Scrub(opts ScrubOptions) (ScrubReport, error) {
 	for _, c := range chunkFixes {
 		if err := m.Vector.Rewrite(c.id, c.text); err != nil {
 			return rep, fmt.Errorf("memory: scrub: rewrite #%d: %w", c.id, err)
-		}
-	}
-	for _, f := range factFixes {
-		if err := m.Structured.SetValue(f.entity, f.key, f.value); err != nil {
-			return rep, fmt.Errorf("memory: scrub: fact %s.%s: %w", f.entity, f.key, err)
 		}
 	}
 	for _, f := range fileFixes {

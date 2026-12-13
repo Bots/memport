@@ -18,9 +18,6 @@ func TestScrubCleansLegacyData(t *testing.T) {
 	if _, err := m.Vector.Add("nothing secret here at all", "hermes:old", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Structured.Set("self", "db_url", "postgres://me:hunter2pw@db/app", "cli"); err != nil {
-		t.Fatal(err)
-	}
 	// first line goes into index.md, truncated to 100 chars mid-token
 	body := strings.Repeat("x", 80) + " " + token + " and more"
 	if _, err := m.Wiki.WritePage("staging notes", body, "concepts", nil, "test"); err != nil {
@@ -38,7 +35,7 @@ func TestScrubCleansLegacyData(t *testing.T) {
 			t.Errorf("report repeats a secret: %+v", f)
 		}
 	}
-	if tiers["vector"] != 1 || tiers["fact"] != 1 || tiers["wiki"] < 1 {
+	if tiers["vector"] != 1 || tiers["wiki"] < 1 {
 		t.Fatalf("dry-run findings by tier = %v (%+v)", tiers, dry.Findings)
 	}
 	if dry.Backup != "" {
@@ -55,7 +52,7 @@ func TestScrubCleansLegacyData(t *testing.T) {
 	if rep.Backup == "" {
 		t.Fatal("no backup made")
 	}
-	for _, f := range []string{"vectors.db", "facts.db"} {
+	for _, f := range []string{"vectors.db"} {
 		if _, err := os.Stat(filepath.Join(rep.Backup, f)); err != nil {
 			t.Errorf("backup missing %s: %v", f, err)
 		}
@@ -70,9 +67,6 @@ func TestScrubCleansLegacyData(t *testing.T) {
 	hits, err := m.Vector.Search("deploy tonight", 5, "")
 	if err != nil || len(hits) == 0 || hits[0].ID != id {
 		t.Errorf("rewritten chunk not searchable: %+v %v", hits, err)
-	}
-	if f, _ := m.GetFact("self", "db_url"); f == nil || strings.Contains(f.Value, "hunter2pw") || f.Source != "cli" {
-		t.Errorf("fact after scrub: %+v", f)
 	}
 	files, _ := m.Wiki.Files()
 	for _, p := range files {

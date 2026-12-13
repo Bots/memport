@@ -69,18 +69,18 @@ func TestCaptureRespectsPauseAndSkipsTrivia(t *testing.T) {
 	m := newMem(t)
 	turn := Turn("the CI test on the api repo keeps flaking", "Probably a race in the cache warmup step.")
 
-	if r, _ := Capture(m, Turn("ok", "thanks"), "self", "hook:t"); r.Stored || r.Skipped != "trivial" {
+	if r, _ := Capture(m, Turn("ok", "thanks"), "hook:t"); r.Stored || r.Skipped != "trivial" {
 		t.Errorf("trivial turn: %+v", r)
 	}
 	_ = m.SetCapturePaused(true)
-	if r, _ := Capture(m, turn, "self", "hook:t"); r.Stored || r.Skipped != "capture paused" {
+	if r, _ := Capture(m, turn, "hook:t"); r.Stored || r.Skipped != "capture paused" {
 		t.Errorf("paused: %+v", r)
 	}
 	_ = m.SetCapturePaused(false)
-	if r, err := Capture(m, turn, "self", "hook:t"); err != nil || !r.Stored {
+	if r, err := Capture(m, turn, "hook:t"); err != nil || !r.Stored {
 		t.Fatalf("capture: %+v %v", r, err)
 	}
-	if r, _ := Capture(m, turn+" token ghp_"+strings.Repeat("aB3", 12), "self", "hook:t"); len(r.Redacted) == 0 {
+	if r, _ := Capture(m, turn+" token ghp_"+strings.Repeat("aB3", 12), "hook:t"); len(r.Redacted) == 0 {
 		t.Errorf("secret not reported as redacted: %+v", r)
 	}
 	recent, _ := m.Recent(10, "hook:")
@@ -94,7 +94,7 @@ func TestRecallContext(t *testing.T) {
 	if out, err := RecallContext(m, "anything about the api repo", 5, DefaultMinScore); err != nil || out != "" {
 		t.Fatalf("empty memory should give no context, got %q %v", out, err)
 	}
-	if _, err := Capture(m, Turn("the CI test on the api repo keeps flaking", "Probably a race in the cache warmup step."), "self", "hook:t"); err != nil {
+	if _, err := Capture(m, Turn("the CI test on the api repo keeps flaking", "Probably a race in the cache warmup step."), "hook:t"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := RecallContext(m, "why is the api repo CI test flaking", 5, DefaultMinScore)

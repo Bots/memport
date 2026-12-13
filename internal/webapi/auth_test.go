@@ -83,7 +83,7 @@ func TestAuthPrivateByDefault(t *testing.T) {
 			t.Errorf("%s: status %d location %q, want redirect to /login", p, w.Code, w.Header().Get("Location"))
 		}
 	}
-	for _, p := range []string{"/api/stats", "/api/facts", "/api/export", "/api/wiki/pages", "/api/recall?q=x"} {
+	for _, p := range []string{"/api/stats", "/api/export", "/api/wiki/pages", "/api/recall?q=x"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
 		if w.Code != http.StatusUnauthorized {

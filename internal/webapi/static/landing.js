@@ -35,6 +35,7 @@
   if (session && session.hosted) {
     // many accounts on this server: offer the waitlist, no instance stats
     document.querySelectorAll("[data-hosted]").forEach((el) => { el.hidden = false; });
+    if (session.signups) document.querySelectorAll("[data-signups]").forEach((el) => { el.hidden = false; });
     const cta = document.getElementById("top-cta");
     if (cta && !session.logged_in) cta.textContent = "Log in";
     joinForm();

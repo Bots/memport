@@ -97,8 +97,16 @@ func (e *hostedEnv) fillA() (chunkID int64, wikiSlug string) {
 	if w := e.do(e.ca, "POST", "/api/remember", fmt.Sprintf(`{"text":%q,"source":"alpha:s1"}`, long)); w.Code != 200 {
 		e.t.Fatalf("A remember long: %d %s", w.Code, w.Body)
 	}
-	if w := e.do(e.ca, "POST", "/api/facts", `{"entity":"self","key":"alphakey","value":"ALPHA value"}`); w.Code != 200 {
-		e.t.Fatalf("A fact: %d %s", w.Code, w.Body)
+	// memport doesn't file wiki pages itself any more: put one in A's
+	// wiki the way an older version (or the user) would have
+	mem, release, err := e.cfg.Pool.Acquire(e.a.TenantID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_, err = mem.Wiki.WritePageMeta("ALPHA staging notes", long, "queries", []string{"auto-filed"}, "alpha:s1", map[string]string{"confidence": "low"})
+	release()
+	if err != nil {
+		e.t.Fatal(err)
 	}
 	var mems []struct{ ID int64 }
 	_ = json.Unmarshal(e.do(e.ca, "GET", "/api/memories", "").Body.Bytes(), &mems)
@@ -108,7 +116,7 @@ func (e *hostedEnv) fillA() (chunkID int64, wikiSlug string) {
 	var pages []struct{ Category, Slug string }
 	_ = json.Unmarshal(e.do(e.ca, "GET", "/api/wiki/pages", "").Body.Bytes(), &pages)
 	if len(pages) == 0 {
-		e.t.Fatal("A has no wiki page (the long note should be auto-filed)")
+		e.t.Fatal("A has no wiki page ")
 	}
 	return mems[0].ID, pages[0].Category + "/" + pages[0].Slug
 }
@@ -152,7 +160,7 @@ func TestHostedTenantsAreIsolated(t *testing.T) {
 	// everything B can read must be free of A's data
 	reads := []string{
 		"/api/stats", "/api/recall?q=ALPHAville", "/api/recall?q=what+is+my+favorite+city",
-		"/api/recall?q=staging+cluster+helsinki", "/api/facts", "/api/facts?entity=self",
+		"/api/recall?q=staging+cluster+helsinki",
 		"/api/memories", "/api/memories?source=alpha:", "/api/wiki/pages", "/api/wiki/review",
 		"/api/wiki/pages/" + slug, "/api/export?download=0",
 	}
@@ -174,9 +182,6 @@ func TestHostedTenantsAreIsolated(t *testing.T) {
 	if w := e.do(e.cb, "DELETE", "/api/memories?source=alpha:s1", ""); !strings.Contains(w.Body.String(), `"deleted":0`) {
 		t.Errorf("B forgetting A's source -> %s", w.Body)
 	}
-	if w := e.do(e.cb, "DELETE", "/api/facts/self/alphakey", ""); w.Code != 404 {
-		t.Errorf("B deleting A's fact -> %d", w.Code)
-	}
 	cat, s, _ := strings.Cut(slug, "/")
 	if w := e.do(e.cb, "POST", "/api/wiki/confirm", fmt.Sprintf(`{"category":%q,"slug":%q}`, cat, s)); w.Code != 404 {
 		t.Errorf("B confirming A's wiki page -> %d", w.Code)
@@ -188,9 +193,6 @@ func TestHostedTenantsAreIsolated(t *testing.T) {
 	// A still has everything, unpaused
 	if w := e.do(e.ca, "GET", fmt.Sprintf("/api/memories?limit=100"), ""); !strings.Contains(w.Body.String(), fmt.Sprintf(`"ID":%d`, chunkID)) {
 		t.Errorf("A lost memory #%d", chunkID)
-	}
-	if w := e.do(e.ca, "GET", "/api/facts", ""); !strings.Contains(w.Body.String(), "alphakey") {
-		t.Error("A lost its fact")
 	}
 	if w := e.do(e.ca, "GET", "/api/stats", ""); !strings.Contains(w.Body.String(), `"capture_paused":false`) {
 		t.Errorf("B's pause leaked into A: %s", w.Body)
@@ -231,8 +233,24 @@ func TestHostedAdminSeesAccountsNotMemories(t *testing.T) {
 	}
 }
 
+func TestHostedSignupsClosedByDefault(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	if w := e.do("", "POST", "/api/waitlist", `{"email":"cat@example.com"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("closed waitlist accepted a request: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("", "GET", "/api/session", ""); !strings.Contains(w.Body.String(), `"signups":false`) {
+		t.Fatalf("session: %s", w.Body)
+	}
+	var wl []accounts.WaitlistEntry
+	_ = json.Unmarshal(e.do(e.admin, "GET", "/api/admin/waitlist", "").Body.Bytes(), &wl)
+	if len(wl) != 0 {
+		t.Fatalf("waitlist = %+v", wl)
+	}
+}
+
 func TestHostedWaitlistToLogin(t *testing.T) {
 	e := newHostedEnv(t, 0)
+	e.cfg.OpenSignups = true
 	if w := e.do("", "POST", "/api/waitlist", `{"email":"cat@example.com","note":"hi"}`); w.Code != 200 {
 		t.Fatalf("waitlist: %d %s", w.Code, w.Body)
 	}

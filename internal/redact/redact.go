@@ -51,6 +51,12 @@ var rules = []rule{
 	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`), 0},
 	{"bearer-token", regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9\-._~+/]{16,}=*`), 1},
 	{"url-credentials", regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@]+:)[^\s@/]+@`), 1},
+	// Server logins: a user@IPv4 login target (root@203.0.113.7), and
+	// the user@host argument of an ssh/scp/sftp/mosh command. Not a
+	// password, but host plus account is most of what an attacker
+	// needs. E-mail addresses outside such a command are left alone.
+	{"server-login", regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_.\-]*@(?:\d{1,3}\.){3}\d{1,3}\b`), 0},
+	{"server-login", regexp.MustCompile(`(\b(?:ssh|scp|sftp|mosh)\s(?:[^\n@]*?\s)?)[A-Za-z_][A-Za-z0-9_.\-]*@[A-Za-z0-9][A-Za-z0-9.\-]*`), 1},
 	// key = value / key: value / "key": "value" for secret-ish key names
 	{"assigned-secret", regexp.MustCompile(
 		`(?i)(\b[A-Za-z0-9_.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|apikey|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|session[_\-]?key)[A-Za-z0-9_.\-]*["']?\s*[:=]\s*)` +

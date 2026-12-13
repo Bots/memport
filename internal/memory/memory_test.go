@@ -1,7 +1,9 @@
 package memory
 
 import (
+	"database/sql"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Bots/memport/internal/embeddings"
@@ -21,107 +23,77 @@ func newTestMemory(t *testing.T) *PortableMemory {
 	return m
 }
 
-func TestRememberMyXIsYBecomesStructuredFact(t *testing.T) {
-	m := newTestMemory(t)
-	result, err := m.Remember("my favorite editor is neovim", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.FactsWritten) != 1 || result.FactsWritten[0] != "self.favorite_editor = neovim" {
-		t.Fatalf("unexpected facts_written: %v", result.FactsWritten)
-	}
-	if result.VectorChunks != 1 {
-		t.Fatalf("expected 1 vector chunk, got %d", result.VectorChunks)
-	}
-}
-
-func TestRememberEntityPossessiveFact(t *testing.T) {
-	m := newTestMemory(t)
-	result, err := m.Remember("jane's email is jane@example.com", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.FactsWritten) != 1 || result.FactsWritten[0] != "jane.email = jane@example.com" {
-		t.Fatalf("unexpected facts_written: %v", result.FactsWritten)
-	}
-}
-
-func TestRememberShortUnstructuredNoteIsVectorOnly(t *testing.T) {
-	m := newTestMemory(t)
-	result, err := m.Remember("had a good run this morning", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.FactsWritten) != 0 {
-		t.Fatalf("expected no facts, got %v", result.FactsWritten)
-	}
-	if result.WikiSuggested {
-		t.Fatal("short note should not suggest wiki")
-	}
-}
-
-func TestRememberLongNoteSuggestsWiki(t *testing.T) {
+func TestRememberStoresVectorsOnlyNeverWikiPages(t *testing.T) {
 	m := newTestMemory(t)
 	long := ""
 	for i := 0; i < 20; i++ {
 		long += "this is a long narrative sentence about a project. "
 	}
-	result, err := m.Remember(long, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.WikiSuggested {
-		t.Fatal("expected wiki suggestion for long text")
+	for _, text := range []string{"my favorite editor is neovim", long} {
+		result, err := m.Remember(text, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Stored || result.VectorChunks == 0 {
+			t.Fatalf("not stored: %+v", result)
+		}
 	}
 	pages, err := m.Wiki.ListPages()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) == 0 {
-		t.Fatal("expected a wiki page to actually be written")
+	if len(pages) != 0 {
+		t.Fatalf("Remember filed wiki pages: %v", pages)
 	}
 }
 
-func TestSetFactBypassesRouter(t *testing.T) {
-	m := newTestMemory(t)
-	if err := m.SetFact("self", "timezone", "MST", ""); err != nil {
-		t.Fatal(err)
-	}
-	fact, err := m.GetFact("self", "timezone")
+func TestOldFactsAreImportedOnceAndKept(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "facts.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fact == nil || fact.Value != "MST" {
-		t.Fatalf("expected MST, got %+v", fact)
+	if _, err := db.Exec(`CREATE TABLE facts (entity TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, source TEXT, updated REAL NOT NULL, PRIMARY KEY (entity, key));
+		INSERT INTO facts VALUES ('self', 'favorite editor', 'neovim', 'cli', 1), ('jane', 'email', 'jane@example.com', NULL, 2);`); err != nil {
+		t.Fatal(err)
 	}
-}
+	db.Close()
 
-func TestRecallStructuredFactExactLookup(t *testing.T) {
-	m := newTestMemory(t)
-	if err := m.SetFact("self", "favorite_number", "7", ""); err != nil {
-		t.Fatal(err)
-	}
-	result, err := m.Recall("what is my favorite_number", 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, f := range result.Facts {
-		if f.Value == "7" {
-			found = true
+	open := func() *PortableMemory {
+		m, err := Open(dir, Options{Embedder: embeddings.NewHashEmbedder()})
+		if err != nil {
+			t.Fatal(err)
 		}
+		return m
 	}
-	if !found {
-		t.Fatalf("expected fact value 7 in results, got %+v", result.Facts)
+	m := open()
+	res, _ := m.Recall("favorite editor", 5)
+	if len(res.VectorHits) == 0 || res.VectorHits[0].Text != "my favorite editor is neovim" || res.VectorHits[0].Source != "cli" {
+		t.Fatalf("imported fact not recalled: %+v", res.VectorHits)
+	}
+	if n, _ := m.Vector.Count(); n != 2 {
+		t.Fatalf("chunks after import: %d", n)
+	}
+	m.Close()
+	if _, err := os.Stat(filepath.Join(dir, "facts.db.imported")); err != nil {
+		t.Fatal("old facts.db not kept:", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "facts.db")); !os.IsNotExist(err) {
+		t.Fatal("facts.db still in place, would import again")
+	}
+	m = open()
+	defer m.Close()
+	if n, _ := m.Vector.Count(); n != 2 {
+		t.Fatalf("second open imported again: %d chunks", n)
 	}
 }
 
 func TestRecallSemanticMatchFindsRelevantText(t *testing.T) {
 	m := newTestMemory(t)
-	if _, err := m.Remember("the deploy pipeline uses github actions and runs on self-hosted runners", "", ""); err != nil {
+	if _, err := m.Remember("the deploy pipeline uses github actions and runs on self-hosted runners", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Remember("my dog needs to go to the vet next tuesday", "", ""); err != nil {
+	if _, err := m.Remember("my dog needs to go to the vet next tuesday", ""); err != nil {
 		t.Fatal(err)
 	}
 	result, err := m.Recall("tell me about the github actions pipeline", 5)
@@ -152,17 +124,14 @@ func TestRecallOnEmptyStoreDoesNotCrash(t *testing.T) {
 	}
 }
 
-func TestStatsReportsAllThreeTiers(t *testing.T) {
+func TestStats(t *testing.T) {
 	m := newTestMemory(t)
-	if _, err := m.Remember("my favorite editor is neovim", "", ""); err != nil {
+	if _, err := m.Remember("my favorite editor is neovim", ""); err != nil {
 		t.Fatal(err)
 	}
 	stats, err := m.Stats()
 	if err != nil {
 		t.Fatal(err)
-	}
-	if stats.Facts == 0 {
-		t.Fatal("expected facts > 0")
 	}
 	if stats.VectorChunks == 0 {
 		t.Fatal("expected vector_chunks > 0")

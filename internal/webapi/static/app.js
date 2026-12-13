@@ -5,7 +5,7 @@
 //
 // Routes are hash-based and may carry a query string, so a search or
 // filter survives a refresh and can be bookmarked:
-//   #/recall?q=editor   #/facts?entity=self   #/wiki?filter=ci
+//   #/recall?q=editor   #/wiki?filter=ci
 
 const app = document.getElementById("app");
 let wikiPagesCache = [];
@@ -16,7 +16,6 @@ const routes = {
   "#/captured": { title: "Captured", render: renderCaptured },
   "#/recall": { title: "Recall", render: renderRecall },
   "#/remember": { title: "Remember", render: renderRemember },
-  "#/facts": { title: "Facts", render: renderFacts },
   "#/wiki": { title: "Wiki", render: renderWikiList },
   "#/review": { title: "Review", render: renderReview },
   "#/account": { title: "Account", render: renderAccount },
@@ -214,10 +213,6 @@ async function renderDashboard() {
       api("/api/stats"),
       api("/api/wiki/review").catch(() => null),
     ]);
-    const entities = s.entities || [];
-    const chips = entities.length
-      ? entities.map((e) => `<a class="chip mono" href="#/facts?${new URLSearchParams({ entity: e })}">${escapeHtml(e)}</a>`).join("")
-      : `<span class="muted">no entities yet</span>`;
     const fallback = !s.embedder.startsWith("ollama");
     const pendingCount = pending ? pending.length : null;
 
@@ -236,11 +231,6 @@ async function renderDashboard() {
           <button type="button" class="secondary small" id="dash-reembed">Re-embed now</button>
         </div>` : ""}
       <div class="stat-grid">
-        <a class="stat stat-link" href="#/facts">
-          <div class="label">Facts</div>
-          <div class="value">${s.facts}</div>
-          <div class="sub">${entities.length} entit${entities.length === 1 ? "y" : "ies"}</div>
-        </a>
         <a class="stat stat-link" href="#/captured">
           <div class="label">Memories</div>
           <div class="value">${s.vector_chunks}</div>
@@ -254,14 +244,9 @@ async function renderDashboard() {
         <a class="stat stat-link ${pendingCount ? "stat-attn" : ""}" href="#/review">
           <div class="label">Waiting on review</div>
           <div class="value">${pendingCount ?? "-"}</div>
-          <div class="sub">${pendingCount ? "auto-filed pages need a human" : "queue is clear"}</div>
+          <div class="sub">${pendingCount ? "pages filed by older versions" : "queue is clear"}</div>
         </a>
       </div>
-
-      <section class="dash-section">
-        <h2>Entities</h2>
-        <div class="chips">${chips}</div>
-      </section>
 
       <section class="dash-section">
         <h2>Embedder</h2>
@@ -295,7 +280,7 @@ async function renderRecall(params) {
       <input name="q" type="search" placeholder="what do you want to recall?" aria-label="Recall query" data-search autocomplete="off" required value="${escapeHtml(initial)}">
       <button type="submit">Search</button>
     </form>
-    <div id="recall-results" aria-live="polite">${initial ? "" : emptyState("Ask in plain words.", "Same grammar as <code>memport recall</code>: facts, related memories and wiki pages come back together.")}</div>`;
+    <div id="recall-results" aria-live="polite">${initial ? "" : emptyState("Ask in plain words.", "Same as <code>memport recall</code>: related memories and wiki pages come back together.")}</div>`;
 
   const form = document.getElementById("recall-form");
   async function run(q) {
@@ -321,16 +306,14 @@ async function renderRecall(params) {
 }
 
 function renderRecallResult(r, q) {
-  const facts = (r.Facts || []).map((f) => `<li class="mono"><span class="muted">${escapeHtml(f.Entity)}.</span>${escapeHtml(f.Key)} = <strong>${escapeHtml(f.Value)}</strong></li>`).join("");
   const hits = (r.VectorHits || []).map((h) => `<li><span class="score mono">${h.Score.toFixed(2)}</span><span>${escapeHtml(h.Text)}</span></li>`).join("");
   const trust = (w) => w.Confirmed ? '<span class="chip mono">confirmed</span>'
     : w.Unreviewed ? `<span class="chip mono" title="filed automatically; nobody has reviewed it">unreviewed${w.AgeDays ? ", " + w.AgeDays + "d" : ""}</span>` : "";
   const wiki = (r.WikiMatches || []).map((w) => `<li><a href="${wikiHref(w.Category, w.Slug)}" class="mono">${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}</a> ${trust(w)} <span class="muted">${escapeHtml(w.Line)}</span></li>`).join("");
-  if (!facts && !hits && !wiki) {
+  if (!hits && !wiki) {
     return emptyState(`Nothing found for "${escapeHtml(q)}".`, `Try other words, or <a href="#/remember">remember something</a> first.`);
   }
   return `
-    ${facts ? `<div class="card"><h3>Known facts</h3><ul class="plain">${facts}</ul></div>` : ""}
     ${hits ? `<div class="card"><h3>Related memories</h3><ul class="plain hits">${hits}</ul></div>` : ""}
     ${wiki ? `<div class="card"><h3>Wiki pages</h3><ul class="plain">${wiki}</ul></div>` : ""}`;
 }
@@ -344,10 +327,9 @@ async function renderRemember() {
       <label for="remember-text">What should memport remember?</label>
       <textarea id="remember-text" name="text" rows="5" placeholder="my favorite editor is neovim" required></textarea>
       <div class="field-row">
-        <input name="entity" placeholder="entity (defaults to self)" aria-label="Entity" autocomplete="off">
         <button type="submit">Remember</button>
       </div>
-      <p class="hint muted">Ctrl/Cmd + Enter to submit. Short facts become structured; everything is embedded for recall.</p>
+      <p class="hint muted">Ctrl/Cmd + Enter to submit. Secrets are scrubbed before anything is stored.</p>
     </form>
     <div id="remember-result" aria-live="polite"></div>`;
   const form = document.getElementById("remember-form");
@@ -364,15 +346,12 @@ async function renderRemember() {
     btn.disabled = true;
     out.innerHTML = loading("storing...");
     try {
-      const r = await postJSON("/api/remember", { text: data.get("text"), entity: data.get("entity") });
-      const facts = r.facts_written || [];
+      const r = await postJSON("/api/remember", { text: data.get("text") });
       out.innerHTML = `<div class="card result">
         <h3>Stored</h3>
         <dl class="kv">
-          <dt>facts written</dt><dd class="mono">${facts.length ? facts.map(escapeHtml).join("<br>") : '<span class="muted">none</span>'}</dd>
           <dt>vector chunks</dt><dd class="mono">${r.vector_chunks}</dd>
           ${(r.redacted || []).length ? `<dt>scrubbed</dt><dd>${r.redacted.map((k) => `<span class="chip mono">${escapeHtml(k)}</span>`).join(" ")} <span class="muted">removed before storing</span></dd>` : ""}
-          ${r.wiki_suggested ? `<dt>wiki</dt><dd>${confidencePill("low")} suggested: ${escapeHtml(r.wiki_title_hint || "(untitled)")} <a href="#/review">review &rarr;</a></dd>` : ""}
         </dl>
       </div>`;
       form.reset();
@@ -384,97 +363,6 @@ async function renderRemember() {
       btn.disabled = false;
     }
   });
-}
-
-// ---------- facts ----------
-
-async function renderFacts(params) {
-  const initialEntity = params.get("entity") || "";
-  app.innerHTML = `
-    <div class="page-head"><h1>Facts</h1><span class="muted mono" id="facts-count"></span></div>
-    <form id="facts-filter" class="search-bar" role="search">
-      <input name="entity" placeholder="filter by entity" aria-label="Filter by entity" value="${escapeHtml(initialEntity)}" data-search autocomplete="off">
-      <button type="submit" class="secondary">Filter</button>
-    </form>
-    <details class="card add-fact">
-      <summary>Set a fact</summary>
-      <form id="facts-add">
-        <div class="field-row">
-          <input name="entity" placeholder="entity" aria-label="Entity" required value="${escapeHtml(initialEntity)}">
-          <input name="key" placeholder="key" aria-label="Key" required>
-          <input name="value" placeholder="value" aria-label="Value" required>
-          <button type="submit">Set</button>
-        </div>
-        <p class="hint muted">Same path as <code>memport fact set</code>. Setting an existing key overwrites it.</p>
-      </form>
-    </details>
-    <div id="facts-table" aria-live="polite">${loading("loading...")}</div>`;
-
-  async function load(entity) {
-    const table = document.getElementById("facts-table");
-    const count = document.getElementById("facts-count");
-    try {
-      const path = "/api/facts" + (entity ? "?entity=" + encodeURIComponent(entity) : "");
-      const facts = await api(path);
-      count.textContent = facts.length ? `${facts.length} fact${facts.length === 1 ? "" : "s"}` : "";
-      if (!facts.length) {
-        table.innerHTML = entity
-          ? emptyState(`No facts for <span class="mono">${escapeHtml(entity)}</span>.`, `<a href="#/facts">Show all facts</a>`)
-          : emptyState("No facts yet.", `Set one above, or <a href="#/remember">remember</a> something like "my timezone is MST".`);
-        return;
-      }
-      const rows = facts.map((f) => `<tr>
-        <td><a href="#/facts?${new URLSearchParams({ entity: f.Entity })}">${escapeHtml(f.Entity)}</a></td>
-        <td>${escapeHtml(f.Key)}</td>
-        <td class="value-cell">${escapeHtml(f.Value)}</td>
-        <td class="muted">${escapeHtml(f.Source)}</td>
-        <td class="muted nowrap" title="${escapeHtml(f.Updated)}">${escapeHtml(relTime(Date.parse(f.Updated) / 1000))}</td>
-        <td><button type="button" class="link-btn" data-del-entity="${escapeHtml(f.Entity)}" data-del-key="${escapeHtml(f.Key)}" aria-label="Delete ${escapeHtml(f.Entity)}.${escapeHtml(f.Key)}">delete</button></td>
-      </tr>`).join("");
-      table.innerHTML = `<div class="table-wrap"><table>
-        <thead><tr><th>entity</th><th>key</th><th>value</th><th>source</th><th>updated</th><th><span class="sr-only">actions</span></th></tr></thead>
-        <tbody>${rows}</tbody></table></div>`;
-      table.querySelectorAll("[data-del-key]").forEach((btn) => btn.addEventListener("click", async () => {
-        const { delEntity, delKey } = btn.dataset;
-        if (!confirm(`Delete ${delEntity}.${delKey}? This can't be undone.`)) return;
-        btn.disabled = true;
-        try {
-          await sendJSON("DELETE", `/api/facts/${encodeURIComponent(delEntity)}/${encodeURIComponent(delKey)}`);
-          load(entity);
-          refreshShell();
-        } catch (e) {
-          btn.disabled = false;
-          btn.title = e.message;
-          btn.textContent = "retry";
-        }
-      }));
-    } catch (e) {
-      table.innerHTML = errorBox(e);
-    }
-  }
-
-  document.getElementById("facts-filter").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const entity = new FormData(ev.target).get("entity").trim();
-    setHashQuery("#/facts", entity ? { entity } : {});
-    load(entity);
-  });
-  document.getElementById("facts-add").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const data = new FormData(ev.target);
-    try {
-      await postJSON("/api/facts", { entity: data.get("entity"), key: data.get("key"), value: data.get("value") });
-      ev.target.querySelector('[name="key"]').value = "";
-      ev.target.querySelector('[name="value"]').value = "";
-      ev.target.querySelector('[name="key"]').focus();
-      load(new FormData(document.getElementById("facts-filter")).get("entity").trim());
-      refreshShell();
-    } catch (e) {
-      document.getElementById("facts-table").innerHTML = errorBox(e);
-    }
-  });
-
-  load(initialEntity);
 }
 
 // ---------- captured ----------
@@ -585,7 +473,7 @@ async function renderWikiList(params) {
     wikiPagesCache = pages;
     if (!pages.length) {
       app.innerHTML = `<div class="page-head"><h1>Wiki</h1></div>` +
-        emptyState("No wiki pages yet.", "Long notes you remember are auto-filed here for review. Agents can also curate the markdown directly.");
+        emptyState("No wiki pages yet.", "Recall searches these pages: point MEMPORT_WIKI_PATH at your notes folder (an Obsidian vault works).");
       return;
     }
     const initial = params.get("filter") || "";
@@ -706,7 +594,7 @@ async function loadReview() {
     const pending = await api("/api/wiki/review");
     if (!pending.length) {
       app.innerHTML = `<div class="page-head"><h1>Review</h1></div>` +
-        emptyState("Nothing waiting on review.", "Auto-filed wiki pages show up here until a human confirms them.");
+        emptyState("Nothing waiting on review.", "Pages that older versions of memport filed automatically wait here until you confirm them. New ones aren't filed any more.");
       return;
     }
     const cards = pending.map((p) => `
@@ -805,7 +693,7 @@ async function renderAccount() {
       <details>
         <summary>Delete my account and everything in my memory</summary>
         <form id="delete-form" class="stack">
-          <p>This removes your memory from this server for good: facts, memories and wiki. It can't be undone. <a href="/api/export" download>Export first</a> if you want a copy.</p>
+          <p>This removes your memory from this server for good: memories and wiki. It can't be undone. <a href="/api/export" download>Export first</a> if you want a copy.</p>
           <label for="delete-pw">Password</label>
           <input type="password" id="delete-pw" autocomplete="current-password" required>
           <div><button type="submit" class="danger">Delete my account</button></div>

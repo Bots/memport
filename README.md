@@ -15,25 +15,23 @@ picks up exactly where the last one left off.
 Written in Go: the whole tool ships as a single static binary (no
 cgo, `CGO_ENABLED=0` builds clean), which is a more honest match for
 the portability pitch than a language needing a venv or an npm
-install to even run. An earlier Python prototype is preserved in
-`legacy-python/` for reference.
+install to even run.
 
 ## What it actually is
 
-Three storage tiers, one router deciding where things go:
+Two tiers, both plain files:
 
 | Tier | What it's for | How it's stored |
 |---|---|---|
-| **Structured** | Exact facts: preferences, settings, a person's email, a project's repo URL | SQLite table, key/value by entity (`modernc.org/sqlite`, pure Go, no cgo) |
-| **Vector** | Fuzzy semantic recall: "what did I say about X" | SQLite + embeddings, brute-force cosine search |
-| **Wiki** | Curated, cross-linked synthesis: pages worth reading, not just retrieving | Markdown files, [Karpathy's LLM-wiki convention](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) (`SCHEMA.md`, `index.md`, `log.md`) |
+| **Memories** | What happened in your sessions, found by meaning: "what did I say about X" | SQLite + local embeddings, brute-force cosine search |
+| **Wiki** | Your own notes: pages worth reading, not just retrieving | A folder of markdown, such as an Obsidian vault (`MEMPORT_WIKI_PATH`) |
 
-A heuristic router decides, per write, where something belongs:
-"my favorite editor is neovim" becomes a structured fact (and still
-gets embedded, as a safety net). A long note gets embedded and
-flagged for a wiki page. Everything always lands in the vector tier
-at minimum, so nothing is ever silently dropped just because the
-heuristic missed a pattern.
+Everything an agent captures is scrubbed of secrets and stored as a
+memory. Recall searches memories and the wiki together. memport
+reads the wiki but never writes pages on its own: it holds the notes
+you chose to keep. (Older versions filed a page for every long note;
+`memport review` lists those, and `memport confirm` marks one as
+checked.)
 
 ## Automatic memory (nobody says "remember")
 
@@ -71,8 +69,7 @@ memport hooks install hermes        # writes the Hermes memory-provider plugin
 
 Recall injects nothing when nothing relevant enough is found
 (`--min-score`, default 0.25), rather than padding the prompt with
-noise. A captured turn lands in the vector tier; it doesn't become a
-structured fact.
+noise.
 
 ### Safety: secrets, forgetting, pausing
 
@@ -96,7 +93,7 @@ stored. So:
   pass `--wiki`.
 - **See and delete what was captured**: `memport recent`, `memport
   forget <id>`, `memport forget --source <source>` (one whole agent
-  session), `memport fact delete <entity> <key>`; or the web app's
+  session); or the web app's
   Captured page.
 - **Pause**: `memport pause` stops automatic capture (hooks, `memport
   remember --auto`, agents' own MCP saves) until `memport resume`.
@@ -131,8 +128,7 @@ Check `memport stats` to see which embedder is actually active
 stays fixed and portable, the model behind the agent is the thing
 you swap freely. Point today's agent at `~/.memport`. Next month when
 a better model ships, point *that* agent at the same directory. It
-reads three files (schema, index, recent log) and the recent
-facts/vectors tables, and it's caught up. The memory was never
+reads the same memories and notes, and it's caught up. The memory was never
 inside the tool, and never tied to the model either. It was always
 just files you own, in formats (SQLite, markdown) that will be
 readable for decades regardless of which AI company or model exists
@@ -143,7 +139,6 @@ by then.
 ```bash
 go build -o bin/memport ./cmd/memport
 go build -o bin/memport-mcp ./cmd/memport-mcp
-go build -o bin/memport-tui ./cmd/memport-tui
 go build -o bin/memport-web ./cmd/memport-web
 
 # fully static, no cgo anywhere in the dependency tree:
@@ -153,7 +148,7 @@ CGO_ENABLED=0 go build -o bin/memport ./cmd/memport
 ## Web UI
 
 A local web frontend over the same `PortableMemory`, no logic
-duplicated between it and the CLI/TUI/MCP server -- each handler just
+duplicated between it and the CLI/MCP server -- each handler just
 calls the same methods. Binds to `127.0.0.1` only; this is a local
 tool, not a hosted service.
 
@@ -163,13 +158,12 @@ memport-web --root /path --addr 127.0.0.1:8080
 MEMPORT_HOME=/path memport-web
 ```
 
-`/` is a project landing page (what memport is, the three tiers,
-the four interfaces, install) and the app itself lives at `/app`.
-The app has a dashboard (stats, quick recall, entity chips, review
-queue count), a Captured page (what agents stored, newest first, with
-forget and pause/resume), recall, remember, a facts browser (with
-delete), the wiki (browse,
-filter, review/confirm the auto-filed queue) and a JSON export
+`/` is a project landing page (what memport is, how capture works,
+install) and the app itself lives at `/app`.
+The app has a dashboard (stats, quick recall, review queue count),
+a Captured page (what agents stored, newest first, with forget and
+pause/resume), recall, remember, the wiki (browse, filter,
+review/confirm pages older versions filed) and a JSON export
 download (`GET /api/export`, the same bundle `memport export`
 writes). Searches and filters live in the URL (`/app#/recall?q=...`),
 `/` focuses search, and the sidebar folds into a top bar on phones.
@@ -223,41 +217,6 @@ save to it (`memport hooks install claude-code --remote URL
 --token-file FILE`). Backups: `memport-web admin backup`. Details,
 including what's isolated and how it's tested: [docs/hosted.md](docs/hosted.md).
 
-## TUI
-
-A plain scrolling transcript, same look as the CLI output, no boxes
-or dashboards -- just `> ` and whatever you type:
-
-```bash
-memport-tui                  # root = ~/.memport
-memport-tui --root /path     # or pass --root
-MEMPORT_HOME=/path memport-tui
-```
-
-Same grammar as the CLI, typed interactively instead of one process
-per command:
-
-```
-> remember my favorite editor is neovim
-fact(s) stored:
-  self.favorite_editor = neovim
-stored (1 chunk(s) embedded for semantic recall)
-
-> recall what is my favorite editor
-Known facts:
-- self.favorite_editor = neovim
-
-Related memories:
-- (0.80) my favorite editor is neovim
-
-> stats
-> help
-> quit
-```
-
-It's a thin shell over the exact same `memory.PortableMemory` the CLI
-and MCP server use -- no separate code path, no behavior drift.
-
 ## CLI
 
 ```bash
@@ -267,19 +226,14 @@ memport remember "spent the afternoon debugging a flaky CI test, turned out to b
 memport recall "what is my favorite editor"
 memport recall "anything about ci or testing"
 
-memport fact set self timezone MST
-memport fact get self timezone
-
-memport fact delete self timezone
-
 memport recent                       # what's been stored, newest first, with ids
 memport forget 42                    # delete one memory
 memport forget --source hook:claude-code:<session>
 memport pause / memport resume       # automatic capture off / on
 
 memport stats
-memport export backup.json   # facts + wiki index as portable JSON
-                              # (vectors.db is binary -- copy the file directly for full portability)
+memport export backup.json           # every memory's text as JSON
+memport reembed                      # after switching embedding models
 ```
 
 `memport remember` is for storing something by hand; agents normally
@@ -309,8 +263,8 @@ Add it to any MCP client's config, for example:
 }
 ```
 
-Exposes five tools: `memport_remember`, `memport_recall`,
-`memport_set_fact`, `memport_get_fact`, `memport_stats`. Point every
+Exposes three tools: `memport_remember`, `memport_recall`,
+`memport_stats`. Point every
 agent's MCP config at the same `MEMPORT_HOME` and they share one
 memory.
 
@@ -320,29 +274,23 @@ memory.
 import "github.com/Bots/memport/internal/memory"
 
 mem, _ := memory.Open("~/.memport", memory.Options{})
-mem.Remember("my favorite editor is neovim", "", "")
+mem.Remember("my favorite editor is neovim", "cli")
 result, _ := mem.Recall("what is my favorite editor", 5)
 fmt.Println(result.AsText())
 ```
 
-## On the wiki tier specifically
-
-`memport` writes a mechanical placeholder page when something looks
-wiki-worthy (long enough, flagged `confidence: low, needs review`).
-It deliberately does not try to fake real cross-referencing in code
--- that's a judgment call an LLM makes well and a regex makes badly.
-Point a coding agent at `~/.memport/wiki` directly (it's just
-Karpathy's convention) and have it actually curate the pages: merge
-duplicates, add `[[wikilinks]]`, flag contradictions.
-
 ## Status
 
-MVP, rewritten in Go from an initial Python prototype (preserved in
-`legacy-python/`). Heuristic (regex) routing only -- an LLM-backed
-router with the same interface is the natural next step for better
-fact extraction and smarter wiki-worthiness decisions. Vector search is brute-force cosine in plain Go, fine to tens of thousands of
-chunks; a real vector index is a drop-in upgrade behind the same
-`vectorstore.Store` interface if you outgrow that.
+Vector search is brute-force cosine in plain Go, fine to tens of
+thousands of memories; a real vector index is a drop-in upgrade
+behind the same `vectorstore.Store` interface if you outgrow that.
+Recall is only as good as the embedder: with Ollama's
+`nomic-embed-text` it matches meaning, with the fallback it matches
+shared words.
+
+Upgrading from a version with the old "facts" tier: on first open,
+each fact in `facts.db` becomes a memory and the file is renamed
+`facts.db.imported` (kept, not deleted).
 
 ## License
 

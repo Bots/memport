@@ -21,10 +21,7 @@ func TestWikiPathOverridePointsAtExistingDirectory(t *testing.T) {
 	}
 	defer m.Close()
 
-	// facts.db / vectors.db still live under the normal root...
-	if _, err := os.Stat(filepath.Join(root, "facts.db")); err != nil {
-		t.Fatalf("expected facts.db under root, got: %v", err)
-	}
+	// vectors.db still lives under the normal root...
 	if _, err := os.Stat(filepath.Join(root, "vectors.db")); err != nil {
 		t.Fatalf("expected vectors.db under root, got: %v", err)
 	}

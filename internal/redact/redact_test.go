@@ -77,3 +77,31 @@ func TestLeavesOrdinaryTextAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestServerLogins(t *testing.T) {
+	for _, c := range []struct{ in, gone string }{
+		{"connect to my instance using ssh -p 8467 root@203.0.113.24 please", "203.0.113.24"},
+		{"ssh deploy@build.example.org then run make", "deploy@build.example.org"},
+		{"scp file.tar ubuntu@10.0.0.5:/tmp", "10.0.0.5"},
+		{"the box is admin@198.51.100.9", "198.51.100.9"},
+	} {
+		r := Text(c.in)
+		if strings.Contains(r.Text, c.gone) || !r.Changed() || r.Kinds[0] != "server-login" {
+			t.Errorf("%q -> %q %v", c.in, r.Text, r.Kinds)
+		}
+	}
+	// the command and its options stay, only the login goes
+	if r := Text("ssh -p 8467 root@203.0.113.24"); r.Text != "ssh -p 8467 [REDACTED:server-login]" {
+		t.Errorf("got %q", r.Text)
+	}
+	for _, keep := range []string{
+		"email jane@example.com about the invoice",
+		"tunnel to 127.0.0.1:8080 then open the page",
+		"the server is at 203.0.113.24",
+		"npm install @types/node",
+	} {
+		if r := Text(keep); r.Changed() {
+			t.Errorf("redacted %q -> %q", keep, r.Text)
+		}
+	}
+}

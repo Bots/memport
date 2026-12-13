@@ -90,7 +90,7 @@ func (r *Remote) post(path string, in, out any) error {
 // Capture scrubs secrets here, before anything leaves the machine,
 // then sends the text. The server applies pause, size and redaction
 // rules again.
-func (r *Remote) Capture(text, entity, source string) (CaptureResult, error) {
+func (r *Remote) Capture(text, source string) (CaptureResult, error) {
 	text = strings.TrimSpace(text)
 	if len(text) < minCaptureChars {
 		return CaptureResult{Skipped: "trivial"}, nil
@@ -104,7 +104,7 @@ func (r *Remote) Capture(text, entity, source string) (CaptureResult, error) {
 		Skipped  string   `json:"skipped"`
 		Redacted []string `json:"redacted"`
 	}
-	err := r.post("/api/hook/capture", map[string]string{"text": scrubbed.Text, "entity": entity, "source": source}, &out)
+	err := r.post("/api/hook/capture", map[string]string{"text": scrubbed.Text, "source": source}, &out)
 	return CaptureResult{Stored: out.Stored, Skipped: out.Skipped, Redacted: append(scrubbed.Kinds, out.Redacted...)}, err
 }
 

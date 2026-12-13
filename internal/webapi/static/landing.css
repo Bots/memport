@@ -155,6 +155,7 @@
 
 /* tiers */
 .tier-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+.tier-grid-2 { grid-template-columns: repeat(2, 1fr); }
 .tier {
   border: 1px solid var(--border);
   padding: 1.4rem;
@@ -173,18 +174,12 @@
 .tier-store { font-size: 0.72rem; color: var(--text-faint) !important; }
 
 /* routing demo */
-.route-demo { margin-top: 2rem; border: 1px solid var(--border); }
-.route-row {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) auto minmax(0, 1fr);
   gap: 1rem;
   align-items: center;
   padding: 0.9rem 1.2rem;
 }
-.route-row + .route-row { border-top: 1px solid var(--border); }
-.route-in { font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.route-arrow { color: var(--text-faint); }
-.route-out { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 .tag {
   font-family: var(--font-mono);
   font-size: 0.7rem;
@@ -251,9 +246,6 @@
   .wrap { padding: 0 1.1rem; }
   .topnav { display: none; }
   .topbar-inner { justify-content: space-between; }
-  .route-row { grid-template-columns: 1fr; gap: 0.5rem; }
-  .route-in { white-space: normal; }
-  .route-arrow { display: none; }
   .terminal-body { font-size: 0.74rem; }
   .snippet, .snippet.big { font-size: 0.74rem; }
   .cta-row .btn { flex: 1 1 auto; text-align: center; }

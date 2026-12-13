@@ -63,7 +63,7 @@ func TestRemoteScrubsBeforeSending(t *testing.T) {
 		t.Fatal(err)
 	}
 	ghp := "ghp_" + strings.Repeat("A1b2C3d4", 5)[:36]
-	res, err := r.Capture("User: deploy with this token "+ghp+" please\n\nAssistant: done, deployed", "self", "t")
+	res, err := r.Capture("User: deploy with this token "+ghp+" please\n\nAssistant: done, deployed", "t")
 	if err != nil || !res.Stored {
 		t.Fatalf("capture: %v %+v", err, res)
 	}

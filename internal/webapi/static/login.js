@@ -37,11 +37,15 @@
     email.required = true;
     email.focus();
     const lede = document.getElementById("login-lede");
-    lede.textContent = "Log in to your memory. No account yet? ";
-    const a = document.createElement("a");
-    a.href = "/#join";
-    a.textContent = "Request access";
-    lede.append(a, ".");
+    lede.textContent = "Log in to your memory.";
+    if (s.signups) {
+      const a = document.createElement("a");
+      a.href = "/#join";
+      a.textContent = "Request access";
+      lede.append(" No account yet? ", a, ".");
+    } else {
+      messages.google_noaccount = "There's no account for that Google address on this server.";
+    }
     messages.bad = "Wrong email or password.";
     messages.locked = "Too many failed attempts. Try again later.";
     if (s.google) {

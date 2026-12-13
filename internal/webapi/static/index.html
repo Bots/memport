@@ -36,7 +36,7 @@
       <a href="#how">How it works</a>
       <a href="#capture">Capture</a>
       <a href="#install">Install</a>
-      <a href="#join" data-hosted hidden>Request access</a>
+      <a href="#join" data-signups hidden>Request access</a>
       <a href="https://github.com/Bots/memport">GitHub</a>
     </nav>
     <a href="/app" class="btn btn-primary btn-sm" id="top-cta">Open app</a>
@@ -100,47 +100,27 @@
 <section id="how" class="section">
   <div class="wrap">
     <p class="section-kicker mono">01 / how it works</p>
-    <h2>Three tiers, one router.</h2>
-    <p class="section-lede">Whatever your agents capture is routed to where it belongs, automatically. Everything lands in the vector tier at minimum, so nothing is silently dropped when a heuristic misses.</p>
+    <h2>Your agent's memory, next to your notes.</h2>
+    <p class="section-lede">Everything your agents capture is scrubbed of secrets, then stored as searchable memory. Recall searches that and your own notes together, so an agent gets both before it answers.</p>
 
-    <div class="tier-grid">
+    <div class="tier-grid tier-grid-2">
       <article class="tier">
-        <div class="tier-head"><span class="mono tier-num">A</span><h3>Structured</h3></div>
-        <p>Exact facts: preferences, settings, a person's email, a repo URL.</p>
-        <pre class="snippet">self.timezone = MST
-self.favorite_editor = neovim</pre>
-        <p class="tier-store mono">facts.db / SQLite key-value</p>
-      </article>
-      <article class="tier">
-        <div class="tier-head"><span class="mono tier-num">B</span><h3>Vector</h3></div>
-        <p>Fuzzy semantic recall: "what did I say about CI flakiness?"</p>
+        <div class="tier-head"><span class="mono tier-num">A</span><h3>Memories</h3></div>
+        <p>What happened in your sessions, found by meaning: "what did I say about CI flakiness?"</p>
         <pre class="snippet">(0.83) race condition in the
        cache warmup step</pre>
-        <p class="tier-store mono">vectors.db / cosine search</p>
+        <p class="tier-store mono">vectors.db / local embeddings, cosine search</p>
       </article>
       <article class="tier">
-        <div class="tier-head"><span class="mono tier-num">C</span><h3>Wiki</h3></div>
-        <p>Curated, cross-linked pages worth reading, not just retrieving.</p>
-        <pre class="snippet">wiki/concepts/ci-flakes.md
+        <div class="tier-head"><span class="mono tier-num">B</span><h3>Your notes</h3></div>
+        <p>A folder of markdown pages, such as your Obsidian vault. memport reads them; it never writes pages on its own.</p>
+        <pre class="snippet">notes/ci-flakes.md
   confidence: <span class="y">high</span>
   links: [[cache-warmup]]</pre>
-        <p class="tier-store mono">markdown / LLM-wiki convention</p>
+        <p class="tier-store mono">markdown / any folder you point it at</p>
       </article>
     </div>
-
-    <div class="route-demo">
-      <div class="route-row">
-        <span class="route-in mono">"my favorite editor is neovim"</span>
-        <span class="route-arrow mono" aria-hidden="true">&rarr;</span>
-        <span class="route-out"><span class="tag tag-on">structured</span><span class="tag tag-on">vector</span><span class="tag">wiki</span></span>
-      </div>
-      <div class="route-row">
-        <span class="route-in mono">"spent the afternoon debugging a flaky CI test..."</span>
-        <span class="route-arrow mono" aria-hidden="true">&rarr;</span>
-        <span class="route-out"><span class="tag">structured</span><span class="tag tag-on">vector</span><span class="tag tag-review">wiki: needs review</span></span>
-      </div>
-    </div>
-    <p class="fine">Auto-filed wiki pages start at <span class="pill pill-low">low</span> confidence. Curation tops out at <span class="pill pill-medium">medium</span>. Only a human Confirm reaches <span class="pill pill-high">high</span>.</p>
+    <p class="fine">API keys, tokens, passwords, private keys and server logins are removed before anything is stored, and <code>memport scrub</code> cleans what was saved before that.</p>
   </div>
 </section>
 
@@ -178,19 +158,18 @@ memport hook recall                               <span class="muted"># before e
     }
   }
 }</pre>
-        <p class="fine mono">tools: memport_remember / memport_recall / memport_set_fact / memport_get_fact / memport_stats</p>
+        <p class="fine mono">tools: memport_remember / memport_recall / memport_stats</p>
       </div>
 
       <div class="tab-panel" role="tabpanel" id="tab-manual" aria-labelledby="t-manual" hidden>
-        <p><strong>Optional.</strong> The same memory from a terminal or browser: look things up, pin a fact exactly, review wiki pages, export. Never required for capture.</p>
+        <p><strong>Optional.</strong> The same memory from a terminal or browser: look things up, see what was captured, forget things, export. Never required for capture.</p>
 <pre class="snippet">memport recall "what did we decide about the api repo"
-memport fact set self timezone MST     <span class="muted"># pin something exact</span>
-memport-tui                            <span class="muted"># same, interactively</span>
-memport-web                            <span class="muted"># dashboard, facts, wiki review</span>
+memport recent                         <span class="muted"># what was captured</span>
+memport-web                            <span class="muted"># dashboard, recall, forget</span>
 memport export backup.json</pre>
       </div>
     </div>
-    <p class="fine">CLI, MCP server, TUI and web UI are thin shells over the same <code>PortableMemory</code>: no parallel code paths, no behaviour drift.</p>
+    <p class="fine">CLI, MCP server and web UI are thin shells over the same <code>PortableMemory</code>: no parallel code paths, no behaviour drift.</p>
   </div>
 </section>
 
@@ -227,7 +206,7 @@ bin/memport-web    <span class="muted"># see what it has captured: http://127.0.
   </div>
 </section>
 
-<section id="join" class="section" data-hosted hidden>
+<section id="join" class="section" data-signups hidden>
   <div class="wrap split">
     <div>
       <p class="section-kicker mono">05 / hosted</p>

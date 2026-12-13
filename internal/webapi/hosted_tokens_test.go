@@ -68,7 +68,7 @@ func TestHostedTokens(t *testing.T) {
 	// capture scope: nothing but the two hook routes
 	for _, r := range []struct{ m, p, b string }{
 		{"GET", "/api/memories", ""}, {"GET", "/api/export", ""}, {"GET", "/api/recall?q=deploy", ""},
-		{"GET", "/api/facts", ""}, {"DELETE", "/api/memories?source=remote-hook", ""},
+		{"DELETE", "/api/memories?source=remote-hook", ""},
 		{"POST", "/api/capture", `{"paused":true}`}, {"POST", "/api/remember", `{"text":"x"}`},
 		{"POST", "/api/reembed", `{}`},
 	} {
