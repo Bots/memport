@@ -56,7 +56,7 @@
         picks up exactly where the last one left off.
       </p>
       <div class="cta-row">
-        <a href="/app" class="btn btn-primary">Open your memory</a>
+        <a href="/app" class="btn btn-primary" data-app-cta>Open your memory</a>
         <a href="#install" class="btn btn-ghost">Install</a>
       </div>
       <p class="live-stats mono" id="live-stats" hidden></p>
@@ -245,15 +245,21 @@ memport stats
 <section id="install" class="section">
   <div class="wrap">
     <p class="section-kicker mono">05 / install</p>
-    <h2>Build it. Wire it in once. Forget about it.</h2>
-<pre class="snippet big"><span class="muted"># fully static, no cgo anywhere in the dependency tree</span>
-git clone https://github.com/Bots/memport && cd memport
-CGO_ENABLED=0 go build -o bin/ ./cmd/...
+    <h2>Download it. Wire it in once. Forget about it.</h2>
+<pre class="snippet big"><span class="muted"># 1. get the binaries: Linux, macOS or Windows, from</span>
+<span class="muted">#    github.com/Bots/memport/releases (static, no runtime needed)</span>
+<span class="muted">#    or with Go:</span>
+go install github.com/Bots/memport/cmd/...@latest
 
-bin/memport hooks install claude-code   <span class="muted"># or hermes, or the MCP config above</span>
-bin/memport-web    <span class="muted"># see what it has captured: http://127.0.0.1:7417</span></pre>
+<span class="muted"># 2. real semantic recall: a local embedding model via Ollama</span>
+ollama pull nomic-embed-text
+
+<span class="muted"># 3. wire it into your agent once</span>
+memport hooks install claude-code   <span class="muted"># or hermes, or the MCP config above</span>
+memport-web    <span class="muted"># see what it has captured: http://127.0.0.1:7417</span></pre>
+    <p class="fine">No Ollama? memport still works, but recall matches shared words instead of meaning until you add it (then run <code>memport reembed</code>).</p>
     <div class="cta-row">
-      <a href="/app" class="btn btn-primary">Open your memory</a>
+      <a href="https://github.com/Bots/memport/releases/latest" class="btn btn-primary">Download</a>
       <a href="https://github.com/Bots/memport" class="btn btn-ghost">Source on GitHub</a>
     </div>
   </div>

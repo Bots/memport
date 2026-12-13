@@ -38,6 +38,13 @@
     if (session.signups) document.querySelectorAll("[data-signups]").forEach((el) => { el.hidden = false; });
     const cta = document.getElementById("top-cta");
     if (cta && !session.logged_in) cta.textContent = "Log in";
+    if (!session.logged_in && !session.signups) {
+      // visitors can't get an account here: send them to the download
+      document.querySelectorAll("[data-app-cta]").forEach((a) => {
+        a.href = "https://github.com/Bots/memport/releases/latest";
+        a.textContent = "Download";
+      });
+    }
     joinForm();
     return;
   }
