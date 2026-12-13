@@ -406,3 +406,29 @@ func mustHash(t *testing.T) string {
 	}
 	return h
 }
+
+// Every same-site file the landing page loads or links to must reach a
+// logged-out visitor in hosted mode, not the login redirect.
+func TestHostedLandingAssetsArePublic(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	page := w.Body.String()
+	re := regexp.MustCompile(`(?:src|href|poster)="(/[^"#?]*)"`)
+	seen := 0
+	for _, m := range re.FindAllStringSubmatch(page, -1) {
+		p := m[1]
+		if p == "/" || p == "/app" || p == "/login" {
+			continue
+		}
+		seen++
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
+		if w.Code != 200 {
+			t.Errorf("logged out: GET %s -> %d (location %q)", p, w.Code, w.Header().Get("Location"))
+		}
+	}
+	if seen < 6 {
+		t.Errorf("only %d landing assets found; the pattern no longer matches the page", seen)
+	}
+}
