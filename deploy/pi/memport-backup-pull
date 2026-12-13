@@ -15,8 +15,12 @@ server="${MEMPORT_BACKUP_SERVER:-deploy@135.181.204.214}"
 export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-$HOME/memport-backups/restic}"
 export RESTIC_PASSWORD_FILE="$conf/restic-password"
 
-mkdir -p "$(dirname "$RESTIC_REPOSITORY")"
-work="$(mktemp -d "$(dirname "$RESTIC_REPOSITORY")/.pull-XXXXXX")"
+base="$(dirname "$RESTIC_REPOSITORY")"
+# a fixed folder, so every restic snapshot has the same path
+work="$base/staging"
+mkdir -p "$base"
+rm -rf "$work"
+mkdir "$work"
 trap 'rm -rf "$work"' EXIT
 
 ssh -i "$conf/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
