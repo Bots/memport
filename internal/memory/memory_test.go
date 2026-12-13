@@ -2,6 +2,7 @@ package memory
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -147,3 +148,39 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("MEMPORT_HOME")
 	os.Exit(m.Run())
 }
+
+func TestExportIncludesMemoriesFromOtherModels(t *testing.T) {
+	dir := t.TempDir()
+	old, err := Open(dir, Options{Embedder: namedEmbedder{embeddings.NewHashEmbedder(), "some-old-model"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 60; i++ { // more than Recent's default page
+		if _, err := old.Remember(fmt.Sprintf("old memory number %d", i), "t"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	m, err := Open(dir, Options{Embedder: embeddings.NewHashEmbedder()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if _, err := m.Remember("a new one", "t"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Export()
+	if err != nil || len(b.Memories) != 61 {
+		t.Fatalf("export has %d memories, want 61 (%v)", len(b.Memories), err)
+	}
+	if b.Memories[0].Text != "old memory number 0" || b.Memories[60].Text != "a new one" {
+		t.Fatalf("order: first %q last %q", b.Memories[0].Text, b.Memories[60].Text)
+	}
+}
+
+type namedEmbedder struct {
+	embeddings.Embedder
+	name string
+}
+
+func (n namedEmbedder) Name() string { return n.name }
