@@ -72,14 +72,15 @@ CREATE TABLE IF NOT EXISTS links (
 `
 
 var (
-	ErrBadLogin      = errors.New("wrong email or password")
-	ErrBadLink       = errors.New("this link is invalid, used or expired")
-	ErrExists        = errors.New("an account with that email already exists")
-	ErrBadEmail      = errors.New("that doesn't look like an email address")
-	ErrNoSuchUser    = errors.New("no such account")
-	ErrWaitlistFull  = errors.New("the waitlist is full right now; try again later")
-	ErrBadToken      = errors.New("invalid or revoked token")
-	ErrTooManyTokens = errors.New("too many tokens; revoke one first")
+	ErrBadLogin       = errors.New("wrong email or password")
+	ErrBadLink        = errors.New("this link is invalid, used or expired")
+	ErrExists         = errors.New("an account with that email already exists")
+	ErrBadEmail       = errors.New("that doesn't look like an email address")
+	ErrNoSuchUser     = errors.New("no such account")
+	ErrWaitlistFull   = errors.New("the waitlist is full right now; try again later")
+	ErrBadToken       = errors.New("invalid or revoked token")
+	ErrTooManyTokens  = errors.New("too many tokens; revoke one first")
+	ErrGoogleMismatch = errors.New("this account is linked to a different Google account")
 )
 
 // MaxPendingWaitlist caps unreviewed waitlist entries, so a script
@@ -120,6 +121,10 @@ func Open(path string) (*Store, error) {
 	if err := sqliteutil.ExecSchemaWithRetry(db, schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("accounts: schema: %w", err)
+	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("accounts: migrate: %w", err)
 	}
 	_ = os.Chmod(path, 0o600)
 	return &Store{db: db, now: time.Now}, nil

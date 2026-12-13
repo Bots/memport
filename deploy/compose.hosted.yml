@@ -16,6 +16,8 @@ services:
     image: memport-web:${MEMPORT_TAG:?set MEMPORT_TAG}
     container_name: memport
     restart: unless-stopped
+    # MEMPORT_GOOGLE_CLIENT_ID / _SECRET for "Continue with Google"
+    env_file: ./web.env
     command: ["--hosted", "--data", "/hosted", "--base-url", "https://memport.botsone.dev"]
     volumes:
       - memport_hosted:/hosted

@@ -197,6 +197,7 @@ func serveHosted(addr, dataDir, baseURL string, quotaMB int64, trustProxy, secur
 		BaseURL:       baseURL,
 		SecureCookies: secureCookies || trustProxy,
 		TrustProxy:    trustProxy,
+		Google:        googleFromEnv(),
 	})
 	if err != nil {
 		log.Fatalf("memport-web: %v", err)
@@ -327,4 +328,20 @@ func backupCmd(args []string) {
 	for _, r := range removed {
 		fmt.Printf("removed old snapshot %s\n", r)
 	}
+}
+
+// googleFromEnv turns on "Continue with Google" when both
+// MEMPORT_GOOGLE_CLIENT_ID and MEMPORT_GOOGLE_CLIENT_SECRET are set
+// (the secret belongs in the env file, never on the command line).
+func googleFromEnv() *webapi.Google {
+	id := strings.TrimSpace(os.Getenv("MEMPORT_GOOGLE_CLIENT_ID"))
+	secret := strings.TrimSpace(os.Getenv("MEMPORT_GOOGLE_CLIENT_SECRET"))
+	switch {
+	case id == "" && secret == "":
+		return nil
+	case id == "" || secret == "":
+		log.Fatal("memport-web: set both MEMPORT_GOOGLE_CLIENT_ID and MEMPORT_GOOGLE_CLIENT_SECRET, or neither")
+	}
+	log.Printf("memport-web: Google sign-in on (client %s...)", id[:min(12, len(id))])
+	return &webapi.Google{ClientID: id, ClientSecret: secret}
 }
