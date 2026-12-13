@@ -1,9 +1,11 @@
 package tenants
 
 import (
+	"archive/tar"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -160,4 +162,69 @@ func dirSize(dir string) (int64, error) {
 		return nil
 	})
 	return n, err
+}
+
+// Latest returns the newest complete snapshot folder in outParent.
+func Latest(outParent string) (string, error) {
+	entries, err := os.ReadDir(outParent)
+	if err != nil {
+		return "", err
+	}
+	var newest string
+	for _, e := range entries {
+		if e.IsDir() && snapshotName.MatchString(e.Name()) && e.Name() > newest {
+			newest = e.Name()
+		}
+	}
+	if newest == "" {
+		return "", fmt.Errorf("no snapshots in %s", outParent)
+	}
+	return filepath.Join(outParent, newest), nil
+}
+
+// WriteTar streams a snapshot folder as a tar, paths relative to its
+// parent (so it unpacks as memport-<time>/...). Regular files and
+// folders only.
+func WriteTar(w io.Writer, dir string) error {
+	tw := tar.NewWriter(w)
+	parent := filepath.Dir(dir)
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(parent, path)
+		hdr, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			return err
+		}
+		hdr.Name = filepath.ToSlash(rel)
+		hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = 0, 0, "", ""
+		if d.IsDir() {
+			hdr.Name += "/"
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = io.Copy(tw, f)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return tw.Close()
 }

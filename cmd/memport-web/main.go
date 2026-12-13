@@ -223,6 +223,21 @@ func adminCmd(args []string) {
 		backupCmd(args[1:])
 		return
 	}
+	if args[0] == "backup-latest" {
+		// stdout is the tar: used by an off-server machine whose SSH key
+		// may run only this (deploy/backup-pull.sh)
+		fs := flag.NewFlagSet("admin backup-latest", flag.ExitOnError)
+		out := fs.String("out", "", "snapshot folder given to admin backup --out")
+		_ = fs.Parse(args[1:])
+		dir, err := tenants.Latest(*out)
+		if err != nil {
+			log.Fatalf("memport-web: %v", err)
+		}
+		if err := tenants.WriteTar(os.Stdout, dir); err != nil {
+			log.Fatalf("memport-web: %v", err)
+		}
+		return
+	}
 	fs := flag.NewFlagSet("admin "+args[0], flag.ExitOnError)
 	dataDir := fs.String("data", "", "hosted data directory")
 	baseURL := fs.String("base-url", "", "public URL for links")

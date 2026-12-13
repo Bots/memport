@@ -1,6 +1,7 @@
 package tenants
 
 import (
+	"archive/tar"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,5 +94,33 @@ func TestPruneKeepsNewestAndOnlyItsOwn(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(out, keep)); err != nil {
 			t.Errorf("%s was deleted", keep)
 		}
+	}
+}
+
+func TestLatestAndTar(t *testing.T) {
+	out := t.TempDir()
+	for _, n := range []string{"memport-20261201-030000", "memport-20261203-030000", "memport-20261204-030000.partial"} {
+		os.MkdirAll(filepath.Join(out, n, "tenants"), 0o700)
+	}
+	os.WriteFile(filepath.Join(out, "memport-20261203-030000", "accounts.db"), []byte("db"), 0o600)
+	dir, err := Latest(out)
+	if err != nil || filepath.Base(dir) != "memport-20261203-030000" {
+		t.Fatalf("latest %s %v", dir, err)
+	}
+	var buf strings.Builder
+	if err := WriteTar(&buf, dir); err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(strings.NewReader(buf.String()))
+	var names []string
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		names = append(names, h.Name)
+	}
+	if strings.Join(names, ",") != "memport-20261203-030000/,memport-20261203-030000/accounts.db,memport-20261203-030000/tenants/" {
+		t.Fatalf("tar entries %v", names)
 	}
 }

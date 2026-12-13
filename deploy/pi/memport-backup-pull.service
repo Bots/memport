@@ -1,0 +1,10 @@
+[Unit]
+Description=Pull the newest memport backup from the server into restic
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/memport-backup-pull
+Nice=10
+IOSchedulingClass=idle

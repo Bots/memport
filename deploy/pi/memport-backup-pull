@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Pulls the newest memport snapshot from the server and stores it in an
+# encrypted restic repository on this machine. Runs daily from a systemd
+# user timer (memport-backup-pull.timer); safe to run by hand.
+#
+# Files (all under ~/.config/memport-backup, mode 600):
+#   id_ed25519        SSH key the server lets run backup-pull.sh only
+#   restic-password   the repository password: keep a copy elsewhere,
+#                     without it the backups can't be read
+set -euo pipefail
+umask 077
+
+conf="$HOME/.config/memport-backup"
+server="${MEMPORT_BACKUP_SERVER:-deploy@135.181.204.214}"
+export RESTIC_REPOSITORY="${RESTIC_REPOSITORY:-$HOME/memport-backups/restic}"
+export RESTIC_PASSWORD_FILE="$conf/restic-password"
+
+mkdir -p "$(dirname "$RESTIC_REPOSITORY")"
+work="$(mktemp -d "$(dirname "$RESTIC_REPOSITORY")/.pull-XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+ssh -i "$conf/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+    -o ConnectTimeout=20 -o ServerAliveInterval=15 \
+    "$server" > "$work/snapshot.tar"
+
+mkdir "$work/x"
+tar -xf "$work/snapshot.tar" -C "$work/x" --no-same-owner
+snap="$(ls "$work/x")"
+if [[ ! "$snap" =~ ^memport-[0-9]{8}-[0-9]{6}$ ]] || [[ ! -f "$work/x/$snap/accounts.db" ]]; then
+    echo "memport-backup: unexpected snapshot contents: $snap" >&2
+    exit 1
+fi
+
+if [[ ! -f "$RESTIC_REPOSITORY/config" ]]; then
+    restic init
+fi
+
+if restic snapshots --tag "$snap" --json | grep -q '"id"'; then
+    echo "memport-backup: $snap already stored"
+else
+    # always back up as "memport/", so every restic snapshot has the same paths
+    mv "$work/x/$snap" "$work/x/memport"
+    (cd "$work/x" && restic backup --host memport-server --tag memport --tag "$snap" memport)
+fi
+
+restic forget --host memport-server --keep-daily 30 --keep-monthly 6 --prune
+if [[ "$(date +%d)" == "01" ]]; then
+    restic check
+fi
