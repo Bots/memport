@@ -184,3 +184,68 @@ type namedEmbedder struct {
 }
 
 func (n namedEmbedder) Name() string { return n.name }
+
+func TestForeignFactsDBIsLeftAlone(t *testing.T) {
+	dir := t.TempDir()
+	// an empty file, and an empty SQLite database with no facts table:
+	// neither is an old memport store, and neither may stop Open
+	for _, mk := range []func(string) error{
+		func(p string) error { return os.WriteFile(p, nil, 0o644) },
+		func(p string) error {
+			db, err := sql.Open("sqlite", p)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			_, err = db.Exec(`CREATE TABLE other (x)`)
+			return err
+		},
+	} {
+		path := filepath.Join(dir, "facts.db")
+		os.Remove(path)
+		if err := mk(path); err != nil {
+			t.Fatal(err)
+		}
+		m, err := Open(dir, Options{Embedder: embeddings.NewHashEmbedder()})
+		if err != nil {
+			t.Fatalf("Open with a foreign facts.db: %v", err)
+		}
+		m.Close()
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("foreign facts.db was moved: %v", err)
+		}
+	}
+}
+
+func TestSecondFactsImportKeepsTheFirstFile(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(value string) {
+		db, err := sql.Open("sqlite", filepath.Join(dir, "facts.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(`CREATE TABLE facts (entity TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, source TEXT, updated REAL NOT NULL, PRIMARY KEY (entity, key));
+			INSERT INTO facts VALUES ('self', 'color', ?, 'cli', 1)`, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range []string{"blue", "green"} {
+		mk(v)
+		m, err := Open(dir, Options{Embedder: embeddings.NewHashEmbedder()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Close()
+	}
+	for _, f := range []string{"facts.db.imported", "facts.db.imported.2"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Fatalf("%s missing: %v", f, err)
+		}
+	}
+	m, _ := Open(dir, Options{Embedder: embeddings.NewHashEmbedder()})
+	defer m.Close()
+	if n, _ := m.Vector.Count(); n != 2 {
+		t.Fatalf("memories: %d, want both facts", n)
+	}
+}
