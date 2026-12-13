@@ -8,6 +8,7 @@ package webapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,6 +54,7 @@ var tenantRoutes = []struct {
 	{"DELETE /api/memories/{id}", apiMemoryForget},
 	{"DELETE /api/memories", apiMemoriesForgetSource},
 	{"POST /api/capture", apiCaptureSet},
+	{"POST /api/reembed", apiReembed},
 	{"GET /api/export", apiExport},
 	{"POST /api/hook/capture", apiHookCapture},
 	{"POST /api/hook/recall", apiHookRecall},
@@ -459,4 +461,14 @@ func apiHookRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"context": ctx})
+}
+
+func apiReembed(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	n, err := t.Mem.Reembed()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("re-embedded %d before failing: %w", n, err))
+		return
+	}
+	stale, _ := t.Mem.Vector.StaleModelCount()
+	writeJSON(w, http.StatusOK, map[string]int{"reembedded": n, "stale_model_chunks": stale})
 }

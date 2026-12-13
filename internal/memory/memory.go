@@ -421,6 +421,10 @@ func (m *PortableMemory) Close() error {
 	return m.Vector.Close()
 }
 
+// Reembed recomputes vectors stored under a different embedding
+// model than the current one, so those memories can be recalled again.
+func (m *PortableMemory) Reembed() (int, error) { return m.Vector.ReembedStale(32) }
+
 // Review lists every wiki page still carrying the "auto-filed" tag:
 // the queue a curation pass is meant to work through. Pure read, no
 // LLM call, so it's always available even with no Ollama running.

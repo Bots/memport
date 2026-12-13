@@ -335,3 +335,56 @@ func (s *Store) Sources() ([]string, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+// ReembedStale recomputes the vectors of chunks stored under another
+// embedding model, so they can be found again. Text, source, tags and
+// dates are untouched. It works in batches, each committed on its own,
+// so an interrupted run keeps what it finished and a rerun continues.
+func (s *Store) ReembedStale(batch int) (int, error) {
+	if batch <= 0 {
+		batch = 32
+	}
+	model := s.embedder.Name()
+	done := 0
+	for {
+		rows, err := s.db.Query(`SELECT id, text FROM chunks WHERE model != ? ORDER BY id LIMIT ?`, model, batch)
+		if err != nil {
+			return done, err
+		}
+		var ids []int64
+		var texts []string
+		for rows.Next() {
+			var id int64
+			var text string
+			if err := rows.Scan(&id, &text); err != nil {
+				rows.Close()
+				return done, err
+			}
+			ids = append(ids, id)
+			texts = append(texts, text)
+		}
+		rows.Close()
+		if len(ids) == 0 {
+			return done, nil
+		}
+		vecs, err := s.embedder.Embed(texts)
+		if err != nil {
+			return done, fmt.Errorf("vectorstore: embed: %w", err)
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return done, err
+		}
+		for i, id := range ids {
+			if _, err := tx.Exec(`UPDATE chunks SET model = ?, dim = ?, vector = ? WHERE id = ?`,
+				model, s.embedder.Dim(), encodeVector(vecs[i]), id); err != nil {
+				tx.Rollback()
+				return done, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return done, err
+		}
+		done += len(ids)
+	}
+}
