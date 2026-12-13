@@ -124,3 +124,42 @@ func TestTenantIDsAndEmails(t *testing.T) {
 		t.Fatal("link for a missing account")
 	}
 }
+
+func TestGoogleLoginLinksOnce(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "a.db")
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	u, _ := s.CreateUser("pat@example.com", false, "")
+	if _, err := s.GoogleLogin("g1", "nobody@example.com"); err != ErrNoSuchUser {
+		t.Fatalf("unknown address: %v", err)
+	}
+	got, err := s.GoogleLogin("g1", "PAT@example.com")
+	if err != nil || got.ID != u.ID {
+		t.Fatalf("first link: %v", err)
+	}
+	if _, err := s.GoogleLogin("g2", "pat@example.com"); err != ErrGoogleMismatch {
+		t.Fatalf("second google account: %v", err)
+	}
+	if got, err := s.GoogleLogin("g1", "renamed@example.com"); err != nil || got.ID != u.ID {
+		t.Fatalf("linked sub with a new address: %v", err)
+	}
+	if err := s.UnlinkGoogle(u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GoogleLogin("g2", "pat@example.com"); err != nil || got.ID != u.ID {
+		t.Fatalf("relink after unlink: %v", err)
+	}
+	// reopening an existing database keeps the link (migration is idempotent)
+	s.Close()
+	s2, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if got, err := s2.GoogleLogin("g2", "x@example.com"); err != nil || got.ID != u.ID {
+		t.Fatalf("after reopen: %v", err)
+	}
+}

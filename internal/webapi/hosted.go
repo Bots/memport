@@ -40,6 +40,8 @@ type Hosted struct {
 	SessionTTL    time.Duration
 	// LinkTTL is how long invite and reset links work (default 7 days).
 	LinkTTL time.Duration
+	// Google enables "Continue with Google"; nil turns it off.
+	Google *Google
 
 	lim *limiter
 	now func() time.Time
@@ -97,6 +99,13 @@ func NewHosted(h *Hosted) (http.Handler, error) {
 	mux.HandleFunc("POST /api/link/info", h.handleLinkInfo)
 	mux.HandleFunc("POST /api/link/redeem", h.handleLinkRedeem)
 
+	if h.Google != nil {
+		if h.Google.ClientID == "" || h.Google.ClientSecret == "" {
+			return nil, errors.New("webapi: Google sign-in needs a client id and secret")
+		}
+		mux.HandleFunc("GET /auth/google", h.handleGoogleStart)
+		mux.HandleFunc("GET /auth/google/callback", h.handleGoogleCallback)
+	}
 	mux.HandleFunc("GET /api/account", h.withUser(h.handleAccount))
 	mux.HandleFunc("POST /api/account/password", h.withUser(h.handlePassword))
 	mux.HandleFunc("POST /api/account/logout-all", h.withUser(h.handleLogoutAll))
@@ -122,7 +131,7 @@ func isPublicHosted(r *http.Request) bool {
 		return true
 	}
 	switch r.URL.Path {
-	case "/welcome", "/welcome.js", "/api/session", "/api/waitlist", "/api/link/info", "/api/link/redeem", "/logout":
+	case "/auth/google", "/auth/google/callback", "/welcome", "/welcome.js", "/api/session", "/api/waitlist", "/api/link/info", "/api/link/redeem", "/logout":
 		return true
 	}
 	return false
@@ -316,7 +325,7 @@ func (h *Hosted) link(token string) string {
 // ---- public endpoints ---------------------------------------------
 
 func (h *Hosted) handleSession(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"auth": true, "hosted": true, "logged_in": false}
+	out := map[string]any{"auth": true, "hosted": true, "logged_in": false, "google": h.Google != nil}
 	if u := h.user(r); u != nil {
 		out["logged_in"] = true
 		out["email"] = u.Email

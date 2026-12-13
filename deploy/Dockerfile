@@ -9,6 +9,8 @@ COPY --chown=65532:65532 data/ /data/
 COPY --chown=65532:65532 data/ /hosted/
 COPY --chown=65532:65532 data/ /backup/
 COPY memport-web /memport-web
+# root certificates, for outgoing HTTPS (Google sign-in)
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 USER 65532:65532
 ENV MEMPORT_HOME=/data
 VOLUME /data

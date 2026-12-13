@@ -10,5 +10,6 @@ trap 'rm -rf "$ctx"' EXIT
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$ctx/memport-web" ./cmd/memport-web
 mkdir "$ctx/data"   # copied to /data, /hosted and /backup as empty dirs
 cp deploy/Dockerfile "$ctx/Dockerfile"
+cp -L /etc/ssl/certs/ca-certificates.crt "$ctx/ca-certificates.crt"
 docker build -q -t "memport-web:$tag" "$ctx"
 echo "built memport-web:$tag"

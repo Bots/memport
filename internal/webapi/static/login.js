@@ -14,6 +14,10 @@
   const messages = {
     bad: "Wrong password.",
     locked: "Too many failed attempts. Try again in 15 minutes.",
+    google_noaccount: "There's no account for that Google address. Request access first, or log in with your email.",
+    google_mismatch: "This account is linked to a different Google account.",
+    google_cancelled: "Google sign-in was cancelled.",
+    google_failed: "Google sign-in didn't work. Try again.",
   };
   const err = params.get("error");
   function showError() {
@@ -40,6 +44,10 @@
     lede.append(a, ".");
     messages.bad = "Wrong email or password.";
     messages.locked = "Too many failed attempts. Try again later.";
+    if (s.google) {
+      document.getElementById("google-row").hidden = false;
+      document.getElementById("google-btn").href = "/auth/google?" + new URLSearchParams({ next: document.getElementById("next").value });
+    }
     showError();
   }).catch(() => {});
 })();
