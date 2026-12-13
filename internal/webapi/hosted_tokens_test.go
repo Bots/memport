@@ -70,6 +70,7 @@ func TestHostedTokens(t *testing.T) {
 		{"GET", "/api/memories", ""}, {"GET", "/api/export", ""}, {"GET", "/api/recall?q=deploy", ""},
 		{"GET", "/api/facts", ""}, {"DELETE", "/api/memories?source=remote-hook", ""},
 		{"POST", "/api/capture", `{"paused":true}`}, {"POST", "/api/remember", `{"text":"x"}`},
+		{"POST", "/api/reembed", `{}`},
 	} {
 		if w := e.bearer(capture, "", r.m, r.p, r.b); w.Code != http.StatusForbidden {
 			t.Errorf("capture token %s %s: %d, want 403", r.m, r.p, w.Code)
@@ -159,5 +160,17 @@ func TestRecallByPostKeepsQueryOutOfURL(t *testing.T) {
 	}
 	if w := e.do(e.cb, "POST", "/api/recall", `{"q":"what is my favorite city"}`); strings.Contains(w.Body.String(), "ALPHAville") {
 		t.Fatal("bob recalled alice's memory")
+	}
+}
+
+func TestReembedEndpoint(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	e.fillA()
+	w := e.do(e.ca, "POST", "/api/reembed", `{}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"stale_model_chunks":0`) {
+		t.Fatalf("reembed: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("", "POST", "/api/reembed", `{}`); w.Code != 401 {
+		t.Fatalf("anonymous reembed: %d", w.Code)
 	}
 }

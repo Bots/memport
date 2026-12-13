@@ -204,6 +204,8 @@ func main() {
 		cmdPause(rest, false)
 	case "scrub":
 		cmdScrub(rest)
+	case "reembed":
+		cmdReembed(rest)
 	case "hook":
 		cmdHook(rest)
 	case "hooks":
@@ -231,6 +233,7 @@ usage:
   memport recent [--limit N] [--source PREFIX] [--json] [--root PATH]
   memport forget <id>... | --source <source> [--root PATH]
   memport pause | resume [--root PATH]
+  memport reembed [--root PATH]   recompute vectors saved with a different embedding model
   memport scrub [--dry-run] [--wiki] [--json] [--root PATH]   remove secrets already stored
   memport review [--root PATH]
   memport curate [--model NAME] [--ollama-url URL] [--dry-run] [--root PATH]

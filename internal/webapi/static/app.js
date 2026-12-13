@@ -233,6 +233,7 @@ async function renderDashboard() {
           <strong>${s.stale_model_chunks} stale chunk(s).</strong>
           They were embedded with a different model than <span class="mono">${escapeHtml(s.embedder)}</span>,
           so they recall poorly until re-embedded.
+          <button type="button" class="secondary small" id="dash-reembed">Re-embed now</button>
         </div>` : ""}
       <div class="stat-grid">
         <a class="stat stat-link" href="#/facts">
@@ -994,6 +995,23 @@ async function renderAdmin() {
   loadWaitlist();
   loadUsers();
 }
+
+// "Re-embed now" on the dashboard's stale-chunk notice. Delegated, so
+// it works whenever the dashboard re-renders.
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("#dash-reembed");
+  if (!btn) return;
+  btn.disabled = true;
+  btn.textContent = "Re-embedding...";
+  try {
+    const r = await postJSON("/api/reembed", {});
+    btn.textContent = `Done: ${r.reembedded} re-embedded`;
+    setTimeout(route, 900);
+  } catch (e) {
+    btn.textContent = "Failed: " + e.message;
+    btn.disabled = false;
+  }
+});
 
 // ---------- router ----------
 

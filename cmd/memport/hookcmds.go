@@ -473,3 +473,26 @@ func cmdScrub(args []string) {
 		fmt.Printf("\noriginals saved to %s\nthat copy still contains the secrets: delete it once this looks right.\n", rep.Backup)
 	}
 }
+
+// cmdReembed recomputes vectors stored under another embedding model
+// (say, saved with Ollama, now running on the fallback, or the reverse).
+func cmdReembed(args []string) {
+	fs := flag.NewFlagSet("reembed", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	parseFlags(fs, args)
+	mem := mustOpen(*rootArg)
+	defer mem.Close()
+	before, err := mem.Vector.StaleModelCount()
+	if err != nil {
+		fail(err)
+	}
+	if before == 0 {
+		fmt.Printf("nothing to do: every memory already uses %s\n", mem.Embedder.Name())
+		return
+	}
+	n, err := mem.Reembed()
+	if err != nil {
+		fail(fmt.Errorf("re-embedded %d of %d, then: %w (run again to continue)", n, before, err))
+	}
+	fmt.Printf("re-embedded %d memories with %s\n", n, mem.Embedder.Name())
+}
