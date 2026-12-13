@@ -9,3 +9,4 @@ __pycache__/
 /bin/
 /memport
 /memport-mcp
+/dist/

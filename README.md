@@ -17,6 +17,30 @@ cgo, `CGO_ENABLED=0` builds clean), which is a more honest match for
 the portability pitch than a language needing a venv or an npm
 install to even run.
 
+## Quick start
+
+1. **Get the binaries.** Download the archive for your system from
+   [Releases](https://github.com/Bots/memport/releases/latest) (Linux,
+   macOS, Windows; static, nothing else to install) and put
+   `memport`, `memport-mcp` and `memport-web` on your `PATH`. Or, with
+   Go: `go install github.com/Bots/memport/cmd/...@latest`.
+   On macOS the binaries aren't signed, so clear the download flag
+   once: `xattr -d com.apple.quarantine memport memport-mcp memport-web`.
+   Each release lists SHA-256 checksums in `SHA256SUMS`.
+2. **Give it real embeddings** (optional but recommended): install
+   [Ollama](https://ollama.com), then `ollama pull nomic-embed-text`.
+   Without it memport still works, but recall matches shared words
+   instead of meaning.
+3. **Wire it into your agent once:**
+   `memport hooks install claude-code` (or `hermes`, or add
+   `memport-mcp` to any MCP client; see below).
+4. **Check what it captured:** `memport recent`, or `memport-web` and
+   open http://127.0.0.1:7417.
+
+Everything lives in `~/.memport` (set `MEMPORT_HOME` to move it). To
+include your own notes in recall, set `MEMPORT_WIKI_PATH` to a
+markdown folder, such as an Obsidian vault; memport only reads it.
+
 ## What it actually is
 
 Two tiers, both plain files:
