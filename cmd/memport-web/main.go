@@ -198,6 +198,8 @@ func serveHosted(addr, dataDir, baseURL string, quotaMB int64, trustProxy, secur
 		SecureCookies: secureCookies || trustProxy,
 		TrustProxy:    trustProxy,
 		Google:        googleFromEnv(),
+		// MEMPORT_SIGNUPS=open shows the "request access" form again
+		OpenSignups: strings.EqualFold(strings.TrimSpace(os.Getenv("MEMPORT_SIGNUPS")), "open"),
 	})
 	if err != nil {
 		log.Fatalf("memport-web: %v", err)

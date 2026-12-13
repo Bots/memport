@@ -42,6 +42,9 @@ type Hosted struct {
 	LinkTTL time.Duration
 	// Google enables "Continue with Google"; nil turns it off.
 	Google *Google
+	// OpenSignups lets visitors ask for an account (the waitlist form).
+	// Off by default: accounts then come only from an admin (add-user).
+	OpenSignups bool
 
 	lim *limiter
 	now func() time.Time
@@ -325,7 +328,7 @@ func (h *Hosted) link(token string) string {
 // ---- public endpoints ---------------------------------------------
 
 func (h *Hosted) handleSession(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"auth": true, "hosted": true, "logged_in": false, "google": h.Google != nil}
+	out := map[string]any{"auth": true, "hosted": true, "logged_in": false, "google": h.Google != nil, "signups": h.OpenSignups}
 	if u := h.user(r); u != nil {
 		out["logged_in"] = true
 		out["email"] = u.Email
@@ -383,6 +386,10 @@ func (h *Hosted) handleWaitlist(w http.ResponseWriter, r *http.Request) {
 		Email   string `json:"email"`
 		Note    string `json:"note"`
 		Website string `json:"website"` // honeypot: people never see this field
+	}
+	if !h.OpenSignups {
+		writeErr(w, http.StatusForbidden, errors.New("this server isn't taking new accounts"))
+		return
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, errors.New("bad request"))

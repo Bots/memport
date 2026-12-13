@@ -233,8 +233,24 @@ func TestHostedAdminSeesAccountsNotMemories(t *testing.T) {
 	}
 }
 
+func TestHostedSignupsClosedByDefault(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	if w := e.do("", "POST", "/api/waitlist", `{"email":"cat@example.com"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("closed waitlist accepted a request: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("", "GET", "/api/session", ""); !strings.Contains(w.Body.String(), `"signups":false`) {
+		t.Fatalf("session: %s", w.Body)
+	}
+	var wl []accounts.WaitlistEntry
+	_ = json.Unmarshal(e.do(e.admin, "GET", "/api/admin/waitlist", "").Body.Bytes(), &wl)
+	if len(wl) != 0 {
+		t.Fatalf("waitlist = %+v", wl)
+	}
+}
+
 func TestHostedWaitlistToLogin(t *testing.T) {
 	e := newHostedEnv(t, 0)
+	e.cfg.OpenSignups = true
 	if w := e.do("", "POST", "/api/waitlist", `{"email":"cat@example.com","note":"hi"}`); w.Code != 200 {
 		t.Fatalf("waitlist: %d %s", w.Code, w.Body)
 	}

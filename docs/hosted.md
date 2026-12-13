@@ -2,8 +2,9 @@
 
 `memport-web --hosted` serves many accounts from one server. Each
 account gets its own memory (its own `vectors.db` and
-wiki in `<data>/tenants/<random id>/`). Sign-up is a waitlist that an
-admin approves. What visitors are told about their data is in
+wiki in `<data>/tenants/<random id>/`). Sign-ups are closed by default:
+an admin adds accounts (`admin add-user`). With `MEMPORT_SIGNUPS=open`
+the landing page shows a waitlist form that an admin approves. What visitors are told about their data is in
 [`/privacy.html`](../internal/webapi/static/privacy.html); keep it
 true when changing anything below.
 
@@ -26,7 +27,7 @@ true when changing anything below.
 | | |
 |---|---|
 | Create (admin) | `memport-web admin add-user --data DIR --base-url URL --email E [--admin] [--import-root OLD_ROOT]` prints a one-time set-password link (7 days). Send it yourself; nothing is emailed. |
-| Waitlist | Requests from the landing page appear on the app's Admin page; Approve gives the same kind of link. |
+| Waitlist | Only with `MEMPORT_SIGNUPS=open`. Requests from the landing page appear on the app's Admin page; Approve gives the same kind of link. |
 | Lost password | `admin reset-link --email E`, or "new password link" on the Admin page. |
 | List | `admin users --data DIR` |
 | Delete | The user does it on their Account page (asks for their password). |
