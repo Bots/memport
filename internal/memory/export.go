@@ -24,11 +24,15 @@ type ExportBundle struct {
 // Export builds the bundle. Shared by the CLI and the web API so the
 // two can never disagree about what an export contains.
 func (m *PortableMemory) Export() (ExportBundle, error) {
-	n, err := m.Vector.Count()
+	n, err := m.Vector.Count() // current model only
 	if err != nil {
 		return ExportBundle{}, err
 	}
-	hits, err := m.Vector.Recent(n, "")
+	stale, err := m.Vector.StaleModelCount()
+	if err != nil {
+		return ExportBundle{}, err
+	}
+	hits, err := m.Vector.Recent(n+stale, "")
 	if err != nil {
 		return ExportBundle{}, err
 	}
