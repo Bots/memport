@@ -108,6 +108,7 @@ a.brand:hover { color: var(--text); text-decoration: none; }
   text-decoration: none;
 }
 #nav a { display: flex; align-items: center; gap: 0.5rem; }
+#nav a[hidden] { display: none; }
 #nav kbd {
   margin-left: auto;
   font-family: var(--font-mono);
