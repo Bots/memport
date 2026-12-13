@@ -1,7 +1,7 @@
 # Hosted mode: memport for several people on one server
 
 `memport-web --hosted` serves many accounts from one server. Each
-account gets its own memory (its own `facts.db`, `vectors.db` and
+account gets its own memory (its own `vectors.db` and
 wiki in `<data>/tenants/<random id>/`). Sign-up is a waitlist that an
 admin approves. What visitors are told about their data is in
 [`/privacy.html`](../internal/webapi/static/privacy.html); keep it

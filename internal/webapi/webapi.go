@@ -15,7 +15,6 @@ import (
 
 	"github.com/Bots/memport/internal/hooks"
 	"github.com/Bots/memport/internal/memory"
-	"github.com/Bots/memport/internal/structured"
 	"github.com/Bots/memport/internal/vectorstore"
 )
 
@@ -43,9 +42,6 @@ var tenantRoutes = []struct {
 	{"POST /api/remember", apiRemember},
 	{"GET /api/recall", apiRecall},
 	{"POST /api/recall", apiRecall},
-	{"GET /api/facts", apiFactsList},
-	{"POST /api/facts", apiFactsSet},
-	{"DELETE /api/facts/{entity}/{key}", apiFactsDelete},
 	{"GET /api/wiki/pages", apiWikiPages},
 	{"GET /api/wiki/pages/{category}/{slug}", apiWikiPageDetail},
 	{"GET /api/wiki/review", apiWikiReview},
@@ -197,7 +193,6 @@ func apiStats(w http.ResponseWriter, r *http.Request, t *Tenant) {
 
 type rememberRequest struct {
 	Text   string `json:"text"`
-	Entity string `json:"entity,omitempty"`
 	Source string `json:"source,omitempty"`
 }
 
@@ -215,7 +210,7 @@ func apiRemember(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	if source == "" {
 		source = "web"
 	}
-	result, err := t.Mem.Remember(req.Text, req.Entity, source)
+	result, err := t.Mem.Remember(req.Text, source)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -256,68 +251,6 @@ func apiRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
-}
-
-func apiFactsList(w http.ResponseWriter, r *http.Request, t *Tenant) {
-	entity := r.URL.Query().Get("entity")
-	facts, err := t.Mem.Structured.AllFacts()
-	if entity != "" {
-		facts, err = t.Mem.Structured.EntityFacts(entity)
-	}
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	if facts == nil {
-		facts = []structured.Fact{}
-	}
-	writeJSON(w, http.StatusOK, facts)
-}
-
-type factSetRequest struct {
-	Entity string `json:"entity"`
-	Key    string `json:"key"`
-	Value  string `json:"value"`
-	Source string `json:"source,omitempty"`
-}
-
-func apiFactsSet(w http.ResponseWriter, r *http.Request, t *Tenant) {
-	var req factSetRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	if req.Entity == "" || req.Key == "" || req.Value == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("entity, key and value are all required"))
-		return
-	}
-	source := req.Source
-	if source == "" {
-		source = "web"
-	}
-	if err := t.Mem.SetFact(req.Entity, req.Key, req.Value, source); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	fact, err := t.Mem.GetFact(req.Entity, req.Key)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, fact)
-}
-
-func apiFactsDelete(w http.ResponseWriter, r *http.Request, t *Tenant) {
-	ok, err := t.Mem.DeleteFact(r.PathValue("entity"), r.PathValue("key"))
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	if !ok {
-		writeErr(w, http.StatusNotFound, errors.New("no such fact"))
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 // MemoriesRecent lists the newest stored memories, so what agents
@@ -416,7 +349,6 @@ func apiHookCapture(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		Text      string `json:"text"`
 		User      string `json:"user"`
 		Assistant string `json:"assistant"`
-		Entity    string `json:"entity"`
 		Source    string `json:"source"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -431,7 +363,7 @@ func apiHookCapture(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	if source == "" {
 		source = "remote-hook"
 	}
-	res, err := hooks.Capture(t.Mem, text, req.Entity, source)
+	res, err := hooks.Capture(t.Mem, text, source)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

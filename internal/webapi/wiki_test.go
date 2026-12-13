@@ -20,7 +20,7 @@ func longNote(topic string) string {
 
 func TestWikiPagesAndDetail(t *testing.T) {
 	mem := newTestMem(t)
-	if _, err := mem.Remember(longNote("the deploy pipeline"), "", ""); err != nil {
+	if _, err := mem.Wiki.WritePageMeta("deploy pipeline", longNote("the deploy pipeline"), "queries", []string{"auto-filed"}, "test", map[string]string{"confidence": "low"}); err != nil {
 		t.Fatal(err)
 	}
 	mux := NewMux(mem)
@@ -60,7 +60,7 @@ func TestWikiPagesAndDetail(t *testing.T) {
 
 func TestWikiReviewAndConfirm(t *testing.T) {
 	mem := newTestMem(t)
-	if _, err := mem.Remember(longNote("the flaky CI test"), "", ""); err != nil {
+	if _, err := mem.Wiki.WritePageMeta("flaky CI test", longNote("the flaky CI test"), "queries", []string{"auto-filed"}, "test", map[string]string{"confidence": "low"}); err != nil {
 		t.Fatal(err)
 	}
 	mux := NewMux(mem)

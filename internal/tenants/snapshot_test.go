@@ -31,7 +31,7 @@ func TestSnapshotRestoresWhileOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mem.Remember("the backup canary is a yellow submarine parked in helsinki harbour", "self", "t"); err != nil {
+	if _, err := mem.Remember("the backup canary is a yellow submarine parked in helsinki harbour", "t"); err != nil {
 		t.Fatal(err)
 	}
 	if err := mem.SetCapturePaused(true); err != nil {

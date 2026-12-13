@@ -1,11 +1,12 @@
 // Package memory provides PortableMemory, the single front door over
-// all three tiers.
+// memport's two tiers: vector-searchable memories, and a wiki of
+// markdown pages (often a real Obsidian vault) that recall searches.
 //
 //	mem, _ := memory.Open("~/.memport", memory.Options{})
 //	mem.Remember("my favorite editor is neovim")
 //	result, _ := mem.Recall("what is my favorite editor")
 //
-// Everything underneath is plain local files: facts.db, vectors.db,
+// Everything underneath is plain local files: vectors.db and
 // wiki/*.md under the root directory. Point a fresh agent, on a
 // fresh machine, at this one directory, and it has everything --
 // that's the entire portability story.
@@ -15,16 +16,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/Bots/memport/internal/chunking"
-	"github.com/Bots/memport/internal/curator"
 	"github.com/Bots/memport/internal/embeddings"
 	"github.com/Bots/memport/internal/redact"
-	"github.com/Bots/memport/internal/router"
-	"github.com/Bots/memport/internal/structured"
 	"github.com/Bots/memport/internal/vectorstore"
 	"github.com/Bots/memport/internal/wiki"
 )
@@ -36,29 +32,20 @@ type Options struct {
 	Embedder    embeddings.Embedder // overrides Ollama auto-detect entirely (mainly for tests)
 
 	// WikiPath, if set, points the wiki tier at an existing directory
-	// (e.g. a real Obsidian vault) instead of <root>/wiki. Lets facts.db
-	// and vectors.db stay under the normal memport root while wiki pages
+	// (e.g. a real Obsidian vault) instead of <root>/wiki. Lets
+	// vectors.db stay under the normal memport root while wiki pages
 	// land directly where you actually read them. Non-destructive: if
 	// the target already has its own SCHEMA.md/index.md/log.md (e.g. an
 	// existing Karpathy-convention vault), those are reused as-is, not
 	// overwritten.
 	WikiPath string
-
-	// WikiThreshold overrides the router's character-count cutoff for
-	// flagging a note as wiki-worthy. <= 0 uses
-	// router.DefaultWikiLengthThreshold. Exposed because that default
-	// is a guess, not a measurement -- callers who've found a better
-	// number for their own notes shouldn't be stuck with ours.
-	WikiThreshold int
 }
 
 type PortableMemory struct {
-	Root       string
-	Structured *structured.Store
-	Vector     *vectorstore.Store
-	Wiki       *wiki.Store
-	Router     *router.Router
-	Embedder   embeddings.Embedder
+	Root     string
+	Vector   *vectorstore.Store
+	Wiki     *wiki.Store
+	Embedder embeddings.Embedder
 }
 
 func expandRoot(root string) (string, error) {
@@ -91,20 +78,18 @@ func Open(root string, opts Options) (*PortableMemory, error) {
 		embedder = embeddings.AutoSelect(opts.OllamaURL, opts.OllamaModel)
 	}
 
-	st, err := structured.Open(filepath.Join(root, "facts.db"))
-	if err != nil {
-		return nil, fmt.Errorf("memory: structured store: %w", err)
-	}
 	vs, err := vectorstore.Open(filepath.Join(root, "vectors.db"), embedder)
 	if err != nil {
-		st.Close()
 		return nil, fmt.Errorf("memory: vector store: %w", err)
+	}
+	if err := importFacts(root, vs); err != nil {
+		vs.Close()
+		return nil, err
 	}
 	wikiPath := opts.WikiPath
 	if wikiPath != "" {
 		expanded, err := expandRoot(wikiPath)
 		if err != nil {
-			st.Close()
 			vs.Close()
 			return nil, err
 		}
@@ -114,92 +99,45 @@ func Open(root string, opts Options) (*PortableMemory, error) {
 	}
 	wk, err := wiki.Open(wikiPath, domain)
 	if err != nil {
-		st.Close()
 		vs.Close()
 		return nil, fmt.Errorf("memory: wiki store: %w", err)
 	}
 
 	return &PortableMemory{
-		Root:       root,
-		Structured: st,
-		Vector:     vs,
-		Wiki:       wk,
-		Router:     router.New(opts.WikiThreshold),
-		Embedder:   embedder,
+		Root:     root,
+		Vector:   vs,
+		Wiki:     wk,
+		Embedder: embedder,
 	}, nil
 }
 
 type RememberResult struct {
-	Stored        bool     `json:"stored"`
-	Reason        string   `json:"reason,omitempty"`
-	FactsWritten  []string `json:"facts_written"`
-	VectorChunks  int      `json:"vector_chunks"`
-	WikiSuggested bool     `json:"wiki_suggested"`
-	WikiTitleHint string   `json:"wiki_title_hint,omitempty"`
+	Stored       bool   `json:"stored"`
+	Reason       string `json:"reason,omitempty"`
+	VectorChunks int    `json:"vector_chunks"`
 	// Redacted lists the kinds of secret scrubbed out before storing
 	// (e.g. "github-token"). Empty when nothing was.
 	Redacted []string `json:"redacted,omitempty"`
 }
 
-// Remember routes and stores text across whichever tiers fit.
-func (m *PortableMemory) Remember(text, entity, source string) (RememberResult, error) {
+// Remember scrubs text and stores it as vector-searchable memory.
+// It never writes wiki pages: pages are notes someone chose to keep,
+// and filing one per conversation turn only buried those.
+func (m *PortableMemory) Remember(text, source string) (RememberResult, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return RememberResult{Stored: false, Reason: "empty text"}, nil
 	}
-	if entity == "" {
-		entity = "self"
-	}
 	if source == "" {
 		source = "unknown"
 	}
-
-	// Scrub before routing, so a secret can't reach any tier: not a
-	// fact value, not a vector chunk, not a wiki page.
+	// Scrub first, so a secret never reaches storage.
 	scrubbed := redact.Text(text)
-	text = scrubbed.Text
-
-	decision := m.Router.RouteWrite(text)
-	result := RememberResult{Stored: true, Redacted: scrubbed.Kinds}
-
-	for _, fact := range decision.Facts {
-		if err := m.Structured.Set(fact.Entity, fact.Key, fact.Value, source); err != nil {
-			return result, fmt.Errorf("memory: set fact: %w", err)
-		}
-		result.FactsWritten = append(result.FactsWritten, fmt.Sprintf("%s.%s = %s", fact.Entity, fact.Key, fact.Value))
+	chunks := chunking.ChunkText(scrubbed.Text, 800, 100)
+	if _, err := m.Vector.AddMany(chunks, source, ""); err != nil {
+		return RememberResult{}, fmt.Errorf("memory: embed/store: %w", err)
 	}
-
-	if decision.StoreInVector {
-		chunks := chunking.ChunkText(text, 800, 100)
-		if _, err := m.Vector.AddMany(chunks, source, ""); err != nil {
-			return result, fmt.Errorf("memory: embed/store: %w", err)
-		}
-		result.VectorChunks = len(chunks)
-	}
-
-	if decision.SuggestWiki {
-		result.WikiSuggested = true
-		result.WikiTitleHint = decision.WikiTitleHint
-		title := decision.WikiTitleHint
-		if title == "" {
-			title = "untitled note"
-		}
-		meta := map[string]string{"confidence": "low"}
-		if _, err := m.Wiki.WritePageMeta(title, text, "queries", []string{"auto-filed"}, source, meta); err != nil {
-			return result, fmt.Errorf("memory: wiki write: %w", err)
-		}
-	}
-
-	return result, nil
-}
-
-// SetFact bypasses the router entirely, for callers that already
-// know this is a structured fact.
-func (m *PortableMemory) SetFact(entity, key, value, source string) error {
-	if source == "" {
-		source = "manual"
-	}
-	return m.Structured.Set(entity, key, redact.Text(value).Text, source)
+	return RememberResult{Stored: true, VectorChunks: len(chunks), Redacted: scrubbed.Kinds}, nil
 }
 
 // pauseFile marks automatic capture as paused. A file, not a setting
@@ -242,45 +180,26 @@ func (m *PortableMemory) ForgetSource(source string) (int64, error) {
 	return m.Vector.DeleteSource(source)
 }
 
-// DeleteFact removes one structured fact. Reports whether it existed.
-func (m *PortableMemory) DeleteFact(entity, key string) (bool, error) {
-	return m.Structured.Delete(entity, key)
-}
-
 // Recent lists the newest stored chunks, newest first: what has been
 // captured, so it can be checked and forgotten.
 func (m *PortableMemory) Recent(limit int, sourcePrefix string) ([]vectorstore.Hit, error) {
 	return m.Vector.Recent(limit, sourcePrefix)
 }
 
-func (m *PortableMemory) GetFact(entity, key string) (*structured.Fact, error) {
-	return m.Structured.Get(entity, key)
-}
-
 type RecallResult struct {
 	Query       string
-	Facts       []structured.Fact
 	VectorHits  []vectorstore.Hit
 	WikiMatches []wiki.SearchResult
 }
 
 func (r RecallResult) IsEmpty() bool {
-	return len(r.Facts) == 0 && len(r.VectorHits) == 0 && len(r.WikiMatches) == 0
+	return len(r.VectorHits) == 0 && len(r.WikiMatches) == 0
 }
 
 // AsText renders a single plain-text block an LLM can drop straight
 // into context.
 func (r RecallResult) AsText() string {
 	var parts []string
-
-	if len(r.Facts) > 0 {
-		var b strings.Builder
-		b.WriteString("Known facts:\n")
-		for _, f := range r.Facts {
-			fmt.Fprintf(&b, "- %s.%s = %s\n", f.Entity, f.Key, f.Value)
-		}
-		parts = append(parts, strings.TrimRight(b.String(), "\n"))
-	}
 
 	if len(r.VectorHits) > 0 {
 		var b strings.Builder
@@ -322,52 +241,25 @@ func (m *PortableMemory) Recall(query string, topK int) (RecallResult, error) {
 	if topK <= 0 {
 		topK = 5
 	}
-	plan := m.Router.RouteRead(query)
 	result := RecallResult{Query: query}
-
-	if plan.CheckStructured && plan.StructuredHint[1] != "" {
-		entity, key := plan.StructuredHint[0], plan.StructuredHint[1]
-		fact, err := m.Structured.Get(entity, key)
-		if err != nil {
-			return result, fmt.Errorf("memory: get fact: %w", err)
-		}
-		if fact != nil {
-			result.Facts = append(result.Facts, *fact)
-		} else {
-			matches, err := m.Structured.SearchKeys(key)
-			if err != nil {
-				return result, fmt.Errorf("memory: search keys: %w", err)
-			}
-			result.Facts = append(result.Facts, matches...)
-		}
+	hits, err := m.Vector.Search(query, topK, "")
+	if err != nil {
+		return result, fmt.Errorf("memory: vector search: %w", err)
 	}
-
-	if plan.CheckVector {
-		hits, err := m.Vector.Search(query, topK, "")
-		if err != nil {
-			return result, fmt.Errorf("memory: vector search: %w", err)
-		}
-		result.VectorHits = hits
+	result.VectorHits = hits
+	matches, err := m.Wiki.Search(query)
+	if err != nil {
+		return result, fmt.Errorf("memory: wiki search: %w", err)
 	}
-
-	if plan.CheckWiki {
-		matches, err := m.Wiki.Search(query)
-		if err != nil {
-			return result, fmt.Errorf("memory: wiki search: %w", err)
-		}
-		if len(matches) > topK {
-			matches = matches[:topK]
-		}
-		result.WikiMatches = matches
+	if len(matches) > topK {
+		matches = matches[:topK]
 	}
-
+	result.WikiMatches = matches
 	return result, nil
 }
 
 type Stats struct {
 	Root             string   `json:"root,omitempty"`
-	Facts            int      `json:"facts"`
-	Entities         []string `json:"entities"`
 	VectorChunks     int      `json:"vector_chunks"`
 	VectorSources    []string `json:"vector_sources"`
 	WikiPages        int      `json:"wiki_pages"`
@@ -377,14 +269,6 @@ type Stats struct {
 }
 
 func (m *PortableMemory) Stats() (Stats, error) {
-	factCount, err := m.Structured.Count()
-	if err != nil {
-		return Stats{}, err
-	}
-	entities, err := m.Structured.AllEntities()
-	if err != nil {
-		return Stats{}, err
-	}
 	vecCount, err := m.Vector.Count()
 	if err != nil {
 		return Stats{}, err
@@ -403,8 +287,6 @@ func (m *PortableMemory) Stats() (Stats, error) {
 	}
 	return Stats{
 		Root:             m.Root,
-		Facts:            factCount,
-		Entities:         entities,
 		VectorChunks:     vecCount,
 		VectorSources:    vecSources,
 		WikiPages:        len(pages),
@@ -415,9 +297,6 @@ func (m *PortableMemory) Stats() (Stats, error) {
 }
 
 func (m *PortableMemory) Close() error {
-	if err := m.Structured.Close(); err != nil {
-		return err
-	}
 	return m.Vector.Close()
 }
 
@@ -426,188 +305,13 @@ func (m *PortableMemory) Close() error {
 func (m *PortableMemory) Reembed() (int, error) { return m.Vector.ReembedStale(32) }
 
 // Review lists every wiki page still carrying the "auto-filed" tag:
-// the queue a curation pass is meant to work through. Pure read, no
-// LLM call, so it's always available even with no Ollama running.
+// pages filed automatically by older versions that nobody has
+// confirmed yet.
 func (m *PortableMemory) Review() ([]wiki.UnreviewedPage, error) {
 	return m.Wiki.ListUnreviewed()
 }
 
-// CurateOutcome records what happened to one unreviewed page during
-// a Curate run, independent of whether the chat model's decision
-// could actually be applied (ApplyErr is set when it couldn't, the
-// page is left untouched in that case).
-type CurateOutcome struct {
-	Category  string
-	Slug      string
-	Title     string
-	Action    string
-	MergeInto string
-	Reasoning string
-	DryRun    bool
-	ApplyErr  string
-}
-
-// Curate runs one review pass: for every unreviewed page, ask chat
-// for a decision (promote/merge/discard/keep) with related existing
-// pages as context, then apply it. dryRun reports decisions without
-// touching any files -- use it to sanity-check a model's judgment
-// before trusting it to delete things.
-//
-// This is a second opinion, not verification: a promoted page's
-// confidence moves from "low" to "medium", never straight to "high".
-// Only Confirm (a human action) reaches "high".
-func (m *PortableMemory) Curate(chat *curator.ChatClient, dryRun bool) ([]CurateOutcome, error) {
-	pending, err := m.Wiki.ListUnreviewed()
-	if err != nil {
-		return nil, fmt.Errorf("memory: list unreviewed: %w", err)
-	}
-	allPages, err := m.Wiki.ListPages()
-	if err != nil {
-		return nil, fmt.Errorf("memory: list pages: %w", err)
-	}
-
-	var outcomes []CurateOutcome
-	for _, page := range pending {
-		fm, found, err := m.Wiki.ReadFrontmatter(page.Category, page.Slug)
-		if err != nil || !found {
-			continue
-		}
-
-		related := relatedPages(m, page.Slug, fm.Fields["title"]+" "+fm.Body, allPages)
-		prompt := curator.BuildPrompt(fm.Fields["title"], fm.Body, related)
-
-		raw, err := chat.Complete(prompt)
-		if err != nil {
-			return outcomes, fmt.Errorf("memory: curate %s/%s: %w", page.Category, page.Slug, err)
-		}
-		decision, err := curator.ParseDecision(raw)
-		if err != nil {
-			outcomes = append(outcomes, CurateOutcome{
-				Category: page.Category, Slug: page.Slug, Title: fm.Fields["title"],
-				Action: "keep", Reasoning: "model output unparseable, left flagged: " + err.Error(),
-				DryRun: dryRun,
-			})
-			continue
-		}
-
-		outcome := CurateOutcome{
-			Category: page.Category, Slug: page.Slug, Title: fm.Fields["title"],
-			Action: decision.Action, MergeInto: decision.MergeInto, Reasoning: decision.Reasoning,
-			DryRun: dryRun,
-		}
-		if !dryRun {
-			if applyErr := applyCurationDecision(m, page, decision, allPages); applyErr != nil {
-				outcome.ApplyErr = applyErr.Error()
-			}
-		}
-		outcomes = append(outcomes, outcome)
-	}
-	return outcomes, nil
-}
-
-func relatedPages(m *PortableMemory, selfSlug, queryText string, allPages []wiki.PageRef) []curator.RelatedPage {
-	queryTokens := tokenSet(queryText)
-	type scored struct {
-		page  curator.RelatedPage
-		score int
-	}
-	var candidates []scored
-	for _, p := range allPages {
-		if p.Slug == selfSlug {
-			continue
-		}
-		fm, found, err := m.Wiki.ReadFrontmatter(p.Category, p.Slug)
-		if err != nil || !found || hasAutoFiledTag(fm.Tags) {
-			continue // don't suggest merging into another unreviewed draft
-		}
-		score := overlapScore(queryTokens, tokenSet(fm.Fields["title"]+" "+fm.Body))
-		candidates = append(candidates, scored{
-			page:  curator.RelatedPage{Slug: p.Slug, Title: fm.Fields["title"], Excerpt: fm.Body},
-			score: score,
-		})
-	}
-	sort.Slice(candidates, func(i, j int) bool { return candidates[i].score > candidates[j].score })
-	var related []curator.RelatedPage
-	for _, c := range candidates {
-		if c.score <= 0 || len(related) >= 5 {
-			break
-		}
-		related = append(related, c.page)
-	}
-	return related
-}
-
-var tokenRe = regexp.MustCompile(`[a-z0-9]+`)
-
-func tokenSet(s string) map[string]bool {
-	out := map[string]bool{}
-	for _, t := range tokenRe.FindAllString(strings.ToLower(s), -1) {
-		if len(t) > 2 { // skip noise like "a", "is", "to"
-			out[t] = true
-		}
-	}
-	return out
-}
-
-func overlapScore(a, b map[string]bool) int {
-	n := 0
-	for t := range a {
-		if b[t] {
-			n++
-		}
-	}
-	return n
-}
-
-func hasAutoFiledTag(tags []string) bool {
-	for _, t := range tags {
-		if t == "auto-filed" {
-			return true
-		}
-	}
-	return false
-}
-
-func applyCurationDecision(m *PortableMemory, page wiki.UnreviewedPage, d curator.Decision, allPages []wiki.PageRef) error {
-	switch d.Action {
-	case "promote":
-		return m.Wiki.UpdateFrontmatter(page.Category, page.Slug,
-			map[string]string{"confidence": "medium"}, []string{"agent-reviewed"})
-
-	case "merge":
-		targetCategory := ""
-		for _, p := range allPages {
-			if p.Slug == d.MergeInto {
-				targetCategory = p.Category
-				break
-			}
-		}
-		if targetCategory == "" {
-			return fmt.Errorf("merge_into slug %q not found among existing pages", d.MergeInto)
-		}
-		fm, found, err := m.Wiki.ReadFrontmatter(page.Category, page.Slug)
-		if err != nil || !found {
-			return fmt.Errorf("re-reading draft before merge: %w", err)
-		}
-		addition := fmt.Sprintf("(merged from %q, agent-reviewed, confidence: low)\n\n%s", fm.Fields["title"], fm.Body)
-		if err := m.Wiki.AppendBody(targetCategory, d.MergeInto, addition); err != nil {
-			return fmt.Errorf("appending to %s: %w", d.MergeInto, err)
-		}
-		return m.Wiki.DeletePage(page.Category, page.Slug, "merged into "+d.MergeInto)
-
-	case "discard":
-		return m.Wiki.DeletePage(page.Category, page.Slug, d.Reasoning)
-
-	case "keep":
-		return nil // leave flagged, no-op
-
-	default:
-		return fmt.Errorf("unknown action %q", d.Action)
-	}
-}
-
-// Confirm is the human-only path to "high" confidence: an agent's own
-// review (Curate) can only ever reach "medium". Strips the
+// Confirm marks a page as checked by a person: confidence "high". Strips the
 // auto-filed/agent-reviewed provenance tags and replaces them with
 // human-confirmed, so it's visible in the page itself who actually
 // vouched for it.

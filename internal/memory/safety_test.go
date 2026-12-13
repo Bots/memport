@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-func TestRememberScrubsSecretsFromEveryTier(t *testing.T) {
+func TestRememberScrubsSecrets(t *testing.T) {
 	m := newTestMemory(t)
 	token := "ghp_" + strings.Repeat("aB3", 12)
-	res, err := m.Remember("my github token is "+token, "", "test")
+	res, err := m.Remember("my github token is "+token, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,31 +24,17 @@ func TestRememberScrubsSecretsFromEveryTier(t *testing.T) {
 			t.Fatalf("token stored in vector tier: %q", h.Text)
 		}
 	}
-	facts, _ := m.Structured.AllFacts()
-	for _, f := range facts {
-		if strings.Contains(f.Value, token) {
-			t.Fatalf("token stored as fact: %+v", f)
-		}
-	}
-
-	if err := m.SetFact("self", "db_url", "postgres://me:hunter2pw@db/app", "manual"); err != nil {
-		t.Fatal(err)
-	}
-	f, _ := m.GetFact("self", "db_url")
-	if f == nil || strings.Contains(f.Value, "hunter2pw") {
-		t.Fatalf("SetFact kept the password: %+v", f)
-	}
 }
 
 func TestForgetAndRecent(t *testing.T) {
 	m := newTestMemory(t)
-	if _, err := m.Remember("the CI test on the api repo keeps flaking", "", "hook:a:1"); err != nil {
+	if _, err := m.Remember("the CI test on the api repo keeps flaking", "hook:a:1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Remember("deploys go through Caddy on the hetzner box", "", "hook:a:2"); err != nil {
+	if _, err := m.Remember("deploys go through Caddy on the hetzner box", "hook:a:2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Remember("a manual note", "", "cli"); err != nil {
+	if _, err := m.Remember("a manual note", "cli"); err != nil {
 		t.Fatal(err)
 	}
 

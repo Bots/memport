@@ -30,7 +30,7 @@ func TestPoolIsolationEvictionAndImport(t *testing.T) {
 
 	a, b, c := accounts.NewTenantID(), accounts.NewTenantID(), accounts.NewTenantID()
 	ma, relA, _ := p.Acquire(a)
-	if _, err := ma.Remember("alpha only note about helsinki", "", "t"); err != nil {
+	if _, err := ma.Remember("alpha only note about helsinki", "t"); err != nil {
 		t.Fatal(err)
 	}
 	mb, relB, _ := p.Acquire(b)
@@ -53,7 +53,7 @@ func TestPoolIsolationEvictionAndImport(t *testing.T) {
 	// import a single-user root
 	src := filepath.Join(dir, "legacy")
 	legacy, _ := opener(src)
-	if _, err := legacy.Remember("legacy memory of the laptop", "", "cli"); err != nil {
+	if _, err := legacy.Remember("legacy memory of the laptop", "cli"); err != nil {
 		t.Fatal(err)
 	}
 	legacy.Close()

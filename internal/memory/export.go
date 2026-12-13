@@ -1,55 +1,45 @@
 package memory
 
-// ExportFact is one structured fact in an export bundle. Updated is
+// ExportMemory is one stored memory in an export bundle. Created is
 // unix seconds (float) so the JSON stays readable by anything, not
 // just Go's time format.
-type ExportFact struct {
-	Entity  string  `json:"entity"`
-	Key     string  `json:"key"`
-	Value   string  `json:"value"`
+type ExportMemory struct {
+	ID      int64   `json:"id"`
+	Text    string  `json:"text"`
 	Source  string  `json:"source"`
-	Updated float64 `json:"updated"`
+	Created float64 `json:"created"`
 }
 
 // ExportBundle is the portable JSON snapshot `memport export` writes
-// and memport-web's /api/export serves: every fact plus counts for
-// the vector and wiki tiers. vectors.db is binary and the wiki is
-// already plain markdown, so neither is inlined here -- copy those
-// files directly for a full move.
+// and memport-web's /api/export serves: every memory's text, oldest
+// first, plus the wiki page count. Vectors aren't included (they are
+// recomputed from the text by whatever model the reader uses) and the
+// wiki is already plain markdown, so copy that folder directly.
 type ExportBundle struct {
-	Facts            []ExportFact `json:"facts"`
-	VectorChunkCount int          `json:"vector_chunk_count"`
-	WikiPageCount    int          `json:"wiki_page_count"`
-	Root             string       `json:"root,omitempty"`
+	Memories      []ExportMemory `json:"memories"`
+	WikiPageCount int            `json:"wiki_page_count"`
+	Root          string         `json:"root,omitempty"`
 }
 
 // Export builds the bundle. Shared by the CLI and the web API so the
 // two can never disagree about what an export contains.
 func (m *PortableMemory) Export() (ExportBundle, error) {
-	entities, err := m.Structured.AllEntities()
+	n, err := m.Vector.Count()
 	if err != nil {
 		return ExportBundle{}, err
 	}
-	facts := []ExportFact{}
-	for _, e := range entities {
-		fl, err := m.Structured.EntityFacts(e)
-		if err != nil {
-			return ExportBundle{}, err
-		}
-		for _, f := range fl {
-			facts = append(facts, ExportFact{
-				Entity: f.Entity, Key: f.Key, Value: f.Value,
-				Source: f.Source, Updated: float64(f.Updated.UnixNano()) / 1e9,
-			})
-		}
-	}
-	vecCount, err := m.Vector.Count()
+	hits, err := m.Vector.Recent(n, "")
 	if err != nil {
 		return ExportBundle{}, err
+	}
+	mems := make([]ExportMemory, 0, len(hits))
+	for i := len(hits) - 1; i >= 0; i-- { // Recent is newest first
+		h := hits[i]
+		mems = append(mems, ExportMemory{ID: h.ID, Text: h.Text, Source: h.Source, Created: float64(h.Created.UnixNano()) / 1e9})
 	}
 	pages, err := m.Wiki.ListPages()
 	if err != nil {
 		return ExportBundle{}, err
 	}
-	return ExportBundle{Facts: facts, VectorChunkCount: vecCount, WikiPageCount: len(pages), Root: m.Root}, nil
+	return ExportBundle{Memories: mems, WikiPageCount: len(pages), Root: m.Root}, nil
 }

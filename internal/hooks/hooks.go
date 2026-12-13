@@ -58,7 +58,7 @@ type CaptureResult struct {
 
 // Capture stores text as automatic memory, unless capture is paused
 // or the text is too trivial to be worth a chunk.
-func Capture(mem *memory.PortableMemory, text, entity, source string) (CaptureResult, error) {
+func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, error) {
 	text = strings.TrimSpace(text)
 	if mem.CapturePaused() {
 		return CaptureResult{Skipped: "capture paused"}, nil
@@ -69,7 +69,7 @@ func Capture(mem *memory.PortableMemory, text, entity, source string) (CaptureRe
 	if len(text) > MaxCaptureChars {
 		text = truncate(text, MaxCaptureChars)
 	}
-	res, err := mem.Remember(text, entity, source)
+	res, err := mem.Remember(text, source)
 	if err != nil {
 		return CaptureResult{}, err
 	}
@@ -90,9 +90,6 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 		return "", err
 	}
 	var lines []string
-	for _, f := range res.Facts {
-		lines = append(lines, fmt.Sprintf("- fact: %s.%s = %s", f.Entity, f.Key, f.Value))
-	}
 	for _, h := range res.VectorHits {
 		if h.Score < minScore {
 			continue

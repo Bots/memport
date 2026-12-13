@@ -2,10 +2,7 @@
 //
 //	memport remember "my favorite editor is neovim"
 //	memport recall "what is my favorite editor"
-//	memport fact set self timezone MST
-//	memport fact get self timezone
 //	memport review
-//	memport curate
 //	memport confirm queries/some-page-slug
 //	memport stats
 //	memport export backup.json
@@ -18,10 +15,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
-	"github.com/Bots/memport/internal/curator"
 	"github.com/Bots/memport/internal/memory"
 )
 
@@ -32,19 +27,9 @@ func defaultRoot() string {
 	return "~/.memport"
 }
 
-func defaultWikiThreshold() int {
-	if v := os.Getenv("MEMPORT_WIKI_THRESHOLD"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return n
-		}
-	}
-	return 0 // Options.WikiThreshold <= 0 means "use router.DefaultWikiLengthThreshold"
-}
-
 func openMem(root string) (*memory.PortableMemory, error) {
 	return memory.Open(root, memory.Options{
-		WikiPath:      os.Getenv("MEMPORT_WIKI_PATH"),
-		WikiThreshold: defaultWikiThreshold(),
+		WikiPath: os.Getenv("MEMPORT_WIKI_PATH"),
 	})
 }
 
@@ -102,7 +87,7 @@ func main() {
 	switch cmd {
 	case "remember":
 		fs := flag.NewFlagSet("remember", flag.ExitOnError)
-		entity := fs.String("entity", "self", "who/what this is about")
+		fs.String("entity", "", "ignored; kept so older scripts don't break")
 		source := fs.String("source", "cli", "label for where this came from")
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
 		auto := fs.Bool("auto", false, "automatic capture: store nothing while capture is paused")
@@ -110,7 +95,7 @@ func main() {
 		if fs.NArg() < 1 {
 			fail(fmt.Errorf("usage: memport remember \"<text>\""))
 		}
-		cmdRemember(*rootArg, fs.Arg(0), *entity, *source, *auto)
+		cmdRemember(*rootArg, fs.Arg(0), *source, *auto)
 
 	case "recall":
 		fs := flag.NewFlagSet("recall", flag.ExitOnError)
@@ -121,39 +106,6 @@ func main() {
 			fail(fmt.Errorf("usage: memport recall \"<query>\""))
 		}
 		cmdRecall(*rootArg, fs.Arg(0), *topK)
-
-	case "fact":
-		if len(rest) < 1 {
-			fail(fmt.Errorf("usage: memport fact set|get <entity> <key> [value]"))
-		}
-		switch rest[0] {
-		case "set":
-			fs := flag.NewFlagSet("fact set", flag.ExitOnError)
-			rootArg := fs.String("root", defaultRoot(), "memory root dir")
-			parseFlags(fs, rest[1:])
-			if fs.NArg() < 3 {
-				fail(fmt.Errorf("usage: memport fact set <entity> <key> <value>"))
-			}
-			cmdFactSet(*rootArg, fs.Arg(0), fs.Arg(1), fs.Arg(2))
-		case "get":
-			fs := flag.NewFlagSet("fact get", flag.ExitOnError)
-			rootArg := fs.String("root", defaultRoot(), "memory root dir")
-			parseFlags(fs, rest[1:])
-			if fs.NArg() < 2 {
-				fail(fmt.Errorf("usage: memport fact get <entity> <key>"))
-			}
-			cmdFactGet(*rootArg, fs.Arg(0), fs.Arg(1))
-		case "delete", "rm":
-			fs := flag.NewFlagSet("fact delete", flag.ExitOnError)
-			rootArg := fs.String("root", defaultRoot(), "memory root dir")
-			parseFlags(fs, rest[1:])
-			if fs.NArg() < 2 {
-				fail(fmt.Errorf("usage: memport fact delete <entity> <key>"))
-			}
-			cmdFactDelete(*rootArg, fs.Arg(0), fs.Arg(1))
-		default:
-			fail(fmt.Errorf("unknown fact subcommand %q (want set|get|delete)", rest[0]))
-		}
 
 	case "stats":
 		fs := flag.NewFlagSet("stats", flag.ExitOnError)
@@ -175,15 +127,6 @@ func main() {
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
 		parseFlags(fs, rest)
 		cmdReview(*rootArg)
-
-	case "curate":
-		fs := flag.NewFlagSet("curate", flag.ExitOnError)
-		rootArg := fs.String("root", defaultRoot(), "memory root dir")
-		model := fs.String("model", "llama3.2:1b", "Ollama chat model to review with")
-		ollamaURL := fs.String("ollama-url", "", "Ollama base URL (default http://localhost:11434)")
-		dryRun := fs.Bool("dry-run", false, "report decisions without applying them")
-		parseFlags(fs, rest)
-		cmdCurate(*rootArg, *ollamaURL, *model, *dryRun)
 
 	case "confirm":
 		fs := flag.NewFlagSet("confirm", flag.ExitOnError)
@@ -225,18 +168,14 @@ func printUsage() {
 	fmt.Println(`portable memory for LLMs
 
 usage:
-  memport remember "<text>" [--entity E] [--source S] [--auto] [--root PATH]
+  memport remember "<text>" [--source S] [--auto] [--root PATH]
   memport recall "<query>" [--top-k N] [--root PATH]
-  memport fact set <entity> <key> <value> [--root PATH]
-  memport fact get <entity> <key> [--root PATH]
-  memport fact delete <entity> <key> [--root PATH]
   memport recent [--limit N] [--source PREFIX] [--json] [--root PATH]
   memport forget <id>... | --source <source> [--root PATH]
   memport pause | resume [--root PATH]
   memport reembed [--root PATH]   recompute vectors saved with a different embedding model
   memport scrub [--dry-run] [--wiki] [--json] [--root PATH]   remove secrets already stored
   memport review [--root PATH]
-  memport curate [--model NAME] [--ollama-url URL] [--dry-run] [--root PATH]
   memport confirm <category>/<slug> [--root PATH]
   memport stats [--root PATH]
   memport export <path> [--root PATH]
@@ -255,18 +194,12 @@ own MCP saves); recall and storing by hand keep working.
 root defaults to $MEMPORT_HOME or ~/.memport
 set $MEMPORT_WIKI_PATH to point the wiki tier at an existing directory
 (e.g. a real Obsidian vault) instead of <root>/wiki
-set $MEMPORT_WIKI_THRESHOLD to override the character-count cutoff for
-flagging a note as wiki-worthy (default 280, a guess not a measurement)
-
-review/curate/confirm: auto-filed wiki pages start at confidence: low and
-sit flagged until something looks at them. review lists them. curate runs
-a local Ollama chat model (needs it pulled: ollama pull llama3.2:1b) over
-each one and promotes/merges/discards/keeps it -- this raises confidence
-to at most "medium", never "high". confirm is the human-only path to
-"high" confidence.`)
+recall searches the wiki too, but memport never writes pages on its own:
+the wiki holds the notes you keep. review lists pages that older
+versions filed automatically; confirm marks one as checked by you.`)
 }
 
-func cmdRemember(root, text, entity, source string, auto bool) {
+func cmdRemember(root, text, source string, auto bool) {
 	mem, err := openMem(root)
 	if err != nil {
 		fail(err)
@@ -276,7 +209,7 @@ func cmdRemember(root, text, entity, source string, auto bool) {
 		printJSON(memory.RememberResult{Stored: false, Reason: "capture paused"})
 		return
 	}
-	result, err := mem.Remember(text, entity, source)
+	result, err := mem.Remember(text, source)
 	if err != nil {
 		fail(err)
 	}
@@ -294,35 +227,6 @@ func cmdRecall(root, query string, topK int) {
 		fail(err)
 	}
 	fmt.Println(result.AsText())
-}
-
-func cmdFactSet(root, entity, key, value string) {
-	mem, err := openMem(root)
-	if err != nil {
-		fail(err)
-	}
-	defer mem.Close()
-	if err := mem.SetFact(entity, key, value, "manual"); err != nil {
-		fail(err)
-	}
-	fmt.Printf("stored: %s.%s = %s\n", entity, key, value)
-}
-
-func cmdFactGet(root, entity, key string) {
-	mem, err := openMem(root)
-	if err != nil {
-		fail(err)
-	}
-	defer mem.Close()
-	fact, err := mem.GetFact(entity, key)
-	if err != nil {
-		fail(err)
-	}
-	if fact == nil {
-		fmt.Fprintf(os.Stderr, "no fact found for %s.%s\n", entity, key)
-		os.Exit(1)
-	}
-	fmt.Println(fact.Value)
 }
 
 func cmdStats(root string) {
@@ -356,7 +260,7 @@ func cmdExport(root, path string) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		fail(err)
 	}
-	fmt.Printf("exported facts + wiki index to %s (vectors.db is binary -- copy %s/vectors.db directly for full portability)\n", path, mem.Root)
+	fmt.Printf("exported %d memories to %s (the wiki is plain markdown: copy its folder directly)\n", len(b.Memories), path)
 }
 
 func printJSON(v any) {
@@ -388,24 +292,6 @@ func cmdReview(root string) {
 		}
 		fmt.Printf("%s/%s  confidence=%s  age=%dd  %q\n", p.Category, p.Slug, conf, p.AgeDays, p.Title)
 	}
-}
-
-func cmdCurate(root, ollamaURL, model string, dryRun bool) {
-	mem, err := openMem(root)
-	if err != nil {
-		fail(err)
-	}
-	defer mem.Close()
-	chat := curator.NewChatClient(ollamaURL, model)
-	outcomes, err := mem.Curate(chat, dryRun)
-	if err != nil {
-		fail(err)
-	}
-	if len(outcomes) == 0 {
-		fmt.Println("nothing waiting for review")
-		return
-	}
-	printJSON(outcomes)
 }
 
 func cmdConfirm(root, target string) {

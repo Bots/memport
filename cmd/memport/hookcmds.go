@@ -90,19 +90,6 @@ func cmdForget(args []string) {
 	}
 }
 
-func cmdFactDelete(root, entity, key string) {
-	mem := mustOpen(root)
-	defer mem.Close()
-	ok, err := mem.DeleteFact(entity, key)
-	if err != nil {
-		fail(err)
-	}
-	if !ok {
-		fail(fmt.Errorf("no fact %s.%s", entity, key))
-	}
-	fmt.Printf("deleted: %s.%s\n", entity, key)
-}
-
 func cmdPause(args []string, paused bool) {
 	fs := flag.NewFlagSet("pause", flag.ExitOnError)
 	rootArg := fs.String("root", defaultRoot(), "memory root dir")
@@ -148,15 +135,15 @@ func readStdin() string {
 // hookBackend is where a hook's memory lives: a local root, or a
 // memport-web server reached with an API token.
 type hookBackend interface {
-	Capture(text, entity, source string) (hooks.CaptureResult, error)
+	Capture(text, source string) (hooks.CaptureResult, error)
 	RecallContext(query string, topK int, minScore float32) (string, error)
 	Close() error
 }
 
 type localBackend struct{ mem *memory.PortableMemory }
 
-func (l localBackend) Capture(text, entity, source string) (hooks.CaptureResult, error) {
-	return hooks.Capture(l.mem, text, entity, source)
+func (l localBackend) Capture(text, source string) (hooks.CaptureResult, error) {
+	return hooks.Capture(l.mem, text, source)
 }
 func (l localBackend) RecallContext(q string, k int, min float32) (string, error) {
 	return hooks.RecallContext(l.mem, q, k, min)
@@ -199,12 +186,12 @@ func cmdHook(args []string) {
 		fs := flag.NewFlagSet("hook capture", flag.ExitOnError)
 		open := backendFlags(fs)
 		source := fs.String("source", "hook", "where this came from, e.g. agent:<session>")
-		entity := fs.String("entity", "self", "who/what this is about")
+		fs.String("entity", "", "ignored; kept so older hook configs don't break")
 		parseFlags(fs, args[1:])
 		text := readStdin()
 		b := open()
 		defer b.Close()
-		if _, err := b.Capture(text, *entity, *source); err != nil {
+		if _, err := b.Capture(text, *source); err != nil {
 			hookFail(err)
 		}
 
@@ -290,7 +277,7 @@ func cmdHookClaude(args []string) {
 func capture(open func() hookBackend, text, source string) {
 	b := open()
 	defer b.Close()
-	if _, err := b.Capture(text, "self", source); err != nil {
+	if _, err := b.Capture(text, source); err != nil {
 		hookFail(err)
 	}
 }
