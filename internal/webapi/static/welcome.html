@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Set your password / memport</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="login-page">
+<main class="login-box">
+  <a href="/" class="brand"><span class="caret">&gt;</span> memport</a>
+  <h1>Set your password</h1>
+  <p class="muted" id="welcome-lede">Checking your link...</p>
+  <form id="welcome-form" class="stack" hidden>
+    <input type="email" id="welcome-email" autocomplete="username" readonly hidden>
+    <label for="pw1">New password</label>
+    <input type="password" id="pw1" autocomplete="new-password" minlength="12" required>
+    <label for="pw2">Same again</label>
+    <input type="password" id="pw2" autocomplete="new-password" minlength="12" required>
+    <p class="hint muted">At least 12 characters. A few random words works well.</p>
+    <p class="error" id="welcome-error" role="alert" hidden></p>
+    <button type="submit">Set password and open my memory</button>
+  </form>
+  <a href="/" class="back-link">&larr; about memport</a>
+</main>
+<script src="/welcome.js"></script>
+</body>
+</html>

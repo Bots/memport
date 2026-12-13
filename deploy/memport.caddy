@@ -1,0 +1,18 @@
+# Caddy site block for memport, imported by Documint's Caddyfile (see
+# docs/deploy.md). Caddy gets the certificate once DNS points here.
+memport.botsone.dev {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	# memport-web does the login itself; Caddy terminates TLS and
+	# sets X-Forwarded-For to the real client IP.
+	reverse_proxy memport:7417
+}

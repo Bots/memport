@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily memport backup pull
+
+[Timer]
+# the server snapshots at 03:17 UTC; pull a few hours later
+OnCalendar=*-*-* 08:30:00 UTC
+RandomizedDelaySec=20m
+# catch up after the Pi was off
+Persistent=true
+
+[Install]
+WantedBy=timers.target

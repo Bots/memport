@@ -35,15 +35,15 @@ func excerpt(body string, n int) string {
 	return body[:n] + "..."
 }
 
-func (h *Handler) WikiPages(w http.ResponseWriter, r *http.Request) {
-	refs, err := h.Mem.Wiki.ListPages()
+func apiWikiPages(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	refs, err := t.Mem.Wiki.ListPages()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	summaries := make([]wikiPageSummary, 0, len(refs))
 	for _, ref := range refs {
-		fm, found, err := h.Mem.Wiki.ReadFrontmatter(ref.Category, ref.Slug)
+		fm, found, err := t.Mem.Wiki.ReadFrontmatter(ref.Category, ref.Slug)
 		if err != nil || !found {
 			continue
 		}
@@ -70,9 +70,12 @@ type wikiPageDetail struct {
 	Body       string            `json:"body"`
 }
 
-func (h *Handler) WikiPageDetail(w http.ResponseWriter, r *http.Request) {
+func apiWikiPageDetail(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	category, slug := r.PathValue("category"), r.PathValue("slug")
-	fm, found, err := h.Mem.Wiki.ReadFrontmatter(category, slug)
+	fm, found, err := t.Mem.Wiki.ReadFrontmatter(category, slug)
+	if errors.Is(err, wiki.ErrBadPath) {
+		found, err = false, nil // same answer as a missing page: probing learns nothing
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -92,8 +95,8 @@ func (h *Handler) WikiPageDetail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) WikiReview(w http.ResponseWriter, r *http.Request) {
-	pending, err := h.Mem.Review()
+func apiWikiReview(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	pending, err := t.Mem.Review()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -109,7 +112,7 @@ type wikiConfirmRequest struct {
 	Slug     string `json:"slug"`
 }
 
-func (h *Handler) WikiConfirm(w http.ResponseWriter, r *http.Request) {
+func apiWikiConfirm(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	var req wikiConfirmRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -119,7 +122,19 @@ func (h *Handler) WikiConfirm(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("category and slug are both required"))
 		return
 	}
-	if err := h.Mem.Confirm(req.Category, req.Slug); err != nil {
+	if _, found, err := t.Mem.Wiki.ReadFrontmatter(req.Category, req.Slug); !found || err != nil {
+		if err != nil && !errors.Is(err, wiki.ErrBadPath) {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeErr(w, http.StatusNotFound, errors.New("no such page"))
+		return
+	}
+	if err := t.Mem.Confirm(req.Category, req.Slug); err != nil {
+		if errors.Is(err, wiki.ErrBadPath) {
+			writeErr(w, http.StatusNotFound, errors.New("no such page"))
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

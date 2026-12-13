@@ -1,6 +1,15 @@
 // Static frontend assets for memport-web, embedded into the binary
 // so it stays a single static build artifact like the rest of the
 // toolchain -- no separate asset directory to ship, no npm build.
+//
+// Layout:
+//
+//	/          static/index.html  project landing page
+//	/app       static/app.html    the app (hash-routed: /app#/recall)
+//	/<asset>   static/<asset>     css, js, fonts, favicon
+//
+// Any other unknown path falls back to the app shell, so old
+// bookmarks like /recall still land somewhere useful.
 package webapi
 
 import (
@@ -12,9 +21,10 @@ import (
 //go:embed static
 var staticFiles embed.FS
 
-// StaticHandler serves the embedded frontend. Falls back to
-// index.html for any unknown path so client-side routing (the plain
-// JS router in app.js) works on a hard refresh of e.g. /wiki.
+const appShell = "app.html"
+
+// StaticHandler serves the embedded landing page, app shell and
+// assets.
 func StaticHandler() http.Handler {
 	sub, err := fs.Sub(staticFiles, "static")
 	if err != nil {
@@ -22,11 +32,29 @@ func StaticHandler() http.Handler {
 	}
 	fileServer := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			fileServer.ServeHTTP(w, r)
+			return
+		case "/app", "/app/":
+			http.ServeFileFS(w, r, sub, appShell)
+			return
+		}
 		if _, err := fs.Stat(sub, httpPathToFSPath(r.URL.Path)); err != nil {
-			r.URL.Path = "/"
+			http.ServeFileFS(w, r, sub, appShell)
+			return
 		}
 		fileServer.ServeHTTP(w, r)
 	})
+}
+
+// serveStaticFile serves one named embedded file (e.g. login.html).
+func serveStaticFile(w http.ResponseWriter, r *http.Request, name string) {
+	sub, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		panic(err)
+	}
+	http.ServeFileFS(w, r, sub, name)
 }
 
 func httpPathToFSPath(p string) string {

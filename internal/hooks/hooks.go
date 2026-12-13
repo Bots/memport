@@ -1,0 +1,254 @@
+// Package hooks holds the agent-side glue for automatic memory: turn
+// capture after each reply, recall before each prompt, and an archive
+// of the transcript tail before an agent compresses its context.
+//
+// The CLI exposes it as `memport hook ...` (what agents call) and
+// `memport hooks install ...` (one-time wiring). Everything here is
+// built to never get in an agent's way: callers treat every error as
+// "skip this time" and exit 0.
+package hooks
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/Bots/memport/internal/memory"
+)
+
+const (
+	// MaxCaptureChars caps what one turn (or compression tail)
+	// contributes, same as the original Hermes plugin.
+	MaxCaptureChars = 4000
+	// minCaptureChars skips "ok" / "thanks" / "yes" turns.
+	minCaptureChars = 40
+	// DefaultMinScore drops weak vector hits from injected context.
+	// Junk context is worse than none: the model may act on it.
+	DefaultMinScore = 0.25
+)
+
+// Turn formats one exchange the way every integration stores it.
+func Turn(user, assistant string) string {
+	user, assistant = strings.TrimSpace(user), strings.TrimSpace(assistant)
+	var b strings.Builder
+	if user != "" {
+		b.WriteString("User: " + user)
+	}
+	if assistant != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString("Assistant: " + assistant)
+	}
+	return b.String()
+}
+
+// CaptureResult says what Capture did, for logs and tests.
+type CaptureResult struct {
+	Stored   bool
+	Skipped  string // reason when not stored
+	Redacted []string
+}
+
+// Capture stores text as automatic memory, unless capture is paused
+// or the text is too trivial to be worth a chunk.
+func Capture(mem *memory.PortableMemory, text, entity, source string) (CaptureResult, error) {
+	text = strings.TrimSpace(text)
+	if mem.CapturePaused() {
+		return CaptureResult{Skipped: "capture paused"}, nil
+	}
+	if len(text) < minCaptureChars {
+		return CaptureResult{Skipped: "trivial"}, nil
+	}
+	if len(text) > MaxCaptureChars {
+		text = truncate(text, MaxCaptureChars)
+	}
+	res, err := mem.Remember(text, entity, source)
+	if err != nil {
+		return CaptureResult{}, err
+	}
+	return CaptureResult{Stored: res.Stored, Skipped: res.Reason, Redacted: res.Redacted}, nil
+}
+
+// RecallContext returns a block ready to inject before a reply, or ""
+// when nothing relevant enough was found. Unlike RecallResult.AsText
+// it never says "(nothing found)": an empty hook output means the
+// agent's prompt is untouched.
+func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore float32) (string, error) {
+	query = strings.TrimSpace(query)
+	if len(query) < 3 {
+		return "", nil
+	}
+	res, err := mem.Recall(query, topK)
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	for _, f := range res.Facts {
+		lines = append(lines, fmt.Sprintf("- fact: %s.%s = %s", f.Entity, f.Key, f.Value))
+	}
+	for _, h := range res.VectorHits {
+		if h.Score < minScore {
+			continue
+		}
+		text := strings.Join(strings.Fields(h.Text), " ")
+		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.Format("2006-01-02"), h.Score, truncate(text, 400)))
+	}
+	for i, w := range res.WikiMatches {
+		if i == 3 {
+			break
+		}
+		lines = append(lines, fmt.Sprintf("- wiki %s/%s: %s", w.Category, w.Slug, truncate(strings.TrimSpace(w.Line), 200)))
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n" +
+		strings.Join(lines, "\n"), nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	// don't cut a UTF-8 sequence in half
+	for n > 0 && n < len(s) && (s[n]&0xC0) == 0x80 {
+		n--
+	}
+	return s[:n] + "..."
+}
+
+// ---- Claude Code -------------------------------------------------
+
+// ClaudeInput is the subset of Claude Code's hook stdin we use.
+type ClaudeInput struct {
+	SessionID            string `json:"session_id"`
+	TranscriptPath       string `json:"transcript_path"`
+	HookEventName        string `json:"hook_event_name"`
+	Prompt               string `json:"prompt"`
+	StopHookActive       bool   `json:"stop_hook_active"`
+	LastAssistantMessage string `json:"last_assistant_message"`
+}
+
+// ReadClaudeInput decodes a hook payload.
+func ReadClaudeInput(r io.Reader) (ClaudeInput, error) {
+	var in ClaudeInput
+	err := json.NewDecoder(io.LimitReader(r, 10<<20)).Decode(&in)
+	return in, err
+}
+
+type transcriptEntry struct {
+	Type    string `json:"type"`
+	IsMeta  bool   `json:"isMeta"`
+	Message struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+type msg struct {
+	role, text string
+}
+
+// readTranscript returns the user/assistant text of a Claude Code
+// transcript (JSONL), dropping tool calls, tool results, thinking,
+// meta entries and slash-command plumbing.
+func readTranscript(path string) ([]msg, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []msg
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
+	for sc.Scan() {
+		var e transcriptEntry
+		if json.Unmarshal(sc.Bytes(), &e) != nil || e.IsMeta {
+			continue
+		}
+		if e.Type != "user" && e.Type != "assistant" {
+			continue
+		}
+		text := strings.TrimSpace(contentText(e.Message.Content))
+		if text == "" {
+			continue
+		}
+		if e.Type == "user" && strings.HasPrefix(text, "<") &&
+			(strings.HasPrefix(text, "<command-") || strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<system-reminder")) {
+			continue
+		}
+		out = append(out, msg{role: e.Type, text: text})
+	}
+	return out, sc.Err()
+}
+
+// contentText pulls the plain text out of a message's content, which
+// is either a string or a list of blocks.
+func contentText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// LastTurn returns the last user prompt in the transcript and all
+// assistant text written after it.
+func LastTurn(transcriptPath string) (user, assistant string, err error) {
+	msgs, err := readTranscript(transcriptPath)
+	if err != nil {
+		return "", "", err
+	}
+	last := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].role == "user" {
+			last = i
+			break
+		}
+	}
+	if last < 0 {
+		return "", "", nil
+	}
+	var a []string
+	for _, m := range msgs[last+1:] {
+		a = append(a, m.text)
+	}
+	return msgs[last].text, strings.Join(a, "\n\n"), nil
+}
+
+// Tail returns the last n messages as "role: text" lines, each capped,
+// for archiving before a context compaction.
+func Tail(transcriptPath string, n int) (string, error) {
+	msgs, err := readTranscript(transcriptPath)
+	if err != nil {
+		return "", err
+	}
+	if len(msgs) > n {
+		msgs = msgs[len(msgs)-n:]
+	}
+	var lines []string
+	for _, m := range msgs {
+		lines = append(lines, m.role+": "+truncate(m.text, 600))
+	}
+	return strings.Join(lines, "\n"), nil
+}

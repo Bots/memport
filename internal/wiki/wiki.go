@@ -8,6 +8,7 @@
 package wiki
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,6 +71,39 @@ func slugify(title string) string {
 		return "page"
 	}
 	return s
+}
+
+// ErrBadPath is returned for a category or slug that isn't a plain
+// page name, e.g. one containing ".." or a path separator.
+var ErrBadPath = errors.New("wiki: invalid page path")
+
+// pagePath maps (category, slug) to a file inside the wiki, refusing
+// anything that could point elsewhere. category and slug come straight
+// from URLs and request bodies, so this is the one place every page
+// read, write and delete goes through.
+func (s *Store) pagePath(category, slug string) (string, error) {
+	if !isValidCategory(category) || !plainName(slug) {
+		return "", ErrBadPath
+	}
+	p := filepath.Join(s.Path, category, slug+".md")
+	if filepath.Dir(p) != filepath.Join(s.Path, category) {
+		return "", ErrBadPath
+	}
+	return p, nil
+}
+
+// plainName accepts one ordinary file name: no separators, no
+// leading dot (so no "." / ".." / hidden files), no control chars.
+func plainName(s string) bool {
+	if s == "" || len(s) > 200 || strings.HasPrefix(s, ".") || strings.ContainsAny(s, "/\\:") {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 type Store struct {
@@ -147,7 +181,10 @@ func (s *Store) WritePageMeta(title, body, category string, tags []string, sourc
 		return "", fmt.Errorf("wiki: category must be one of %v, got %q", DefaultCategories, category)
 	}
 	slug := slugify(title)
-	pagePath := filepath.Join(s.Path, category, slug+".md")
+	pagePath, err := s.pagePath(category, slug)
+	if err != nil {
+		return "", err
+	}
 	today := time.Now().Format("2006-01-02")
 	isNew := !exists(pagePath)
 
@@ -391,7 +428,10 @@ func (s *Store) AppendBody(category, slug, addition string) error {
 // logs why -- curation discards are never silent, even though the
 // file is genuinely gone.
 func (s *Store) DeletePage(category, slug, reason string) error {
-	pagePath := filepath.Join(s.Path, category, slug+".md")
+	pagePath, err := s.pagePath(category, slug)
+	if err != nil {
+		return err
+	}
 	if !exists(pagePath) {
 		return fmt.Errorf("wiki: no such page %s/%s", category, slug)
 	}
@@ -412,6 +452,41 @@ func (s *Store) DeletePage(category, slug, reason string) error {
 		subject = fmt.Sprintf("%s (%s)", slug, reason)
 	}
 	return s.appendLog("discard", subject)
+}
+
+// Files lists every markdown file memport manages in this wiki:
+// index.md, log.md and the pages in each category folder.
+func (s *Store) Files() ([]string, error) {
+	files := []string{s.indexPath, s.logPath}
+	for _, cat := range DefaultCategories {
+		matches, err := filepath.Glob(filepath.Join(s.Path, cat, "*.md"))
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, matches...)
+	}
+	return files, nil
+}
+
+// RefreshIndexEntry rewrites a page's index.md line from its current
+// body (used after a page's text changed under it).
+func (s *Store) RefreshIndexEntry(category, slug string) error {
+	raw, found, err := s.ReadPage(category, slug)
+	if err != nil || !found {
+		return err
+	}
+	body := strings.TrimSpace(ParseFrontmatter(raw).Body)
+	summary := strings.SplitN(body, "\n", 2)[0]
+	if len(summary) > 100 {
+		summary = summary[:100]
+	}
+	idx, err := os.ReadFile(s.indexPath)
+	if err != nil {
+		return err
+	}
+	lineRe := regexp.MustCompile(`(?m)^- \[\[` + regexp.QuoteMeta(slug) + `\]\] -- .*$`)
+	updated := lineRe.ReplaceAllLiteralString(string(idx), fmt.Sprintf("- [[%s]] -- %s", slug, summary))
+	return os.WriteFile(s.indexPath, []byte(updated), 0o644)
 }
 
 var sectionHeaderRe = regexp.MustCompile(`(?m)^## `)
@@ -465,7 +540,10 @@ func (s *Store) appendLog(action, subject string) error {
 }
 
 func (s *Store) ReadPage(category, slug string) (string, bool, error) {
-	pagePath := filepath.Join(s.Path, category, slug+".md")
+	pagePath, err := s.pagePath(category, slug)
+	if err != nil {
+		return "", false, err
+	}
 	if !exists(pagePath) {
 		return "", false, nil
 	}

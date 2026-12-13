@@ -35,6 +35,74 @@ flagged for a wiki page. Everything always lands in the vector tier
 at minimum, so nothing is ever silently dropped just because the
 heuristic missed a pattern.
 
+## Automatic memory (nobody says "remember")
+
+Wire memport into your agent once; after that it captures each turn
+and recalls what's relevant before each reply, with no tool call and
+nothing for you to say.
+
+```bash
+memport hooks install claude-code   # adds 3 hooks to ~/.claude/settings.json
+memport hooks install hermes        # writes the Hermes memory-provider plugin
+```
+
+- **Claude Code**: `UserPromptSubmit` recalls relevant memories into
+  the model's context, `Stop` captures the finished turn,
+  `PreCompact` archives the transcript tail before compaction.
+  Install only touches memport's own entries (it's idempotent, keeps
+  your other hooks and settings, and saves the old file as
+  `settings.json.memport-bak`); `memport hooks uninstall claude-code`
+  takes them out again. `--dry-run` shows the result first.
+- **Hermes**: the plugin (source in `integrations/hermes/memport`)
+  does the same through Hermes's memory-provider hooks. Then run
+  `hermes config set memory.provider memport` and restart Hermes.
+- **Anything else** with lifecycle hooks: pipe text to the generic
+  commands. Both read stdin and always exit 0, so a memory hiccup
+  never breaks a turn.
+
+  ```bash
+  printf 'User: ...\n\nAssistant: ...' | memport hook capture --source myagent:<session>
+  printf '<the new prompt>' | memport hook recall    # prints context, or nothing
+  ```
+
+- **MCP**: agents connected to `memport-mcp` save and recall on their
+  own (the server's instructions tell them to); how diligent they are
+  depends on the model.
+
+Recall injects nothing when nothing relevant enough is found
+(`--min-score`, default 0.25), rather than padding the prompt with
+noise. A captured turn lands in the vector tier; it doesn't become a
+structured fact.
+
+### Safety: secrets, forgetting, pausing
+
+Automatic capture means whatever gets pasted into a chat would be
+stored. So:
+
+- **Secrets are scrubbed before anything is stored**, on every path
+  (CLI, hooks, MCP, web): API keys (Anthropic, OpenAI, GitHub,
+  GitLab, AWS, Slack, Stripe, Google), JWTs, bearer tokens, private
+  keys, passwords in URLs, `password=`/`api_key: "..."` style
+  assignments, "my password is ..." and long random-looking strings.
+  The context stays and the secret becomes `[REDACTED:<kind>]`.
+  Ordinary hex (git SHAs, UUIDs, digests) and placeholders like
+  `${TOKEN}` are left alone. It's pattern matching, so treat it as a
+  safety net, not a guarantee.
+- **Clean up what was stored before scrubbing existed**: `memport
+  scrub --dry-run` lists what it would change (the report never
+  repeats a secret), `memport scrub` applies it after backing up the
+  originals to `<root>/backups/`. A wiki outside the root (your
+  Obsidian vault via `MEMPORT_WIKI_PATH`) is only reported unless you
+  pass `--wiki`.
+- **See and delete what was captured**: `memport recent`, `memport
+  forget <id>`, `memport forget --source <source>` (one whole agent
+  session), `memport fact delete <entity> <key>`; or the web app's
+  Captured page.
+- **Pause**: `memport pause` stops automatic capture (hooks, `memport
+  remember --auto`, agents' own MCP saves) until `memport resume`.
+  Recall and storing things by hand keep working. The state is a
+  `capture-paused` file in the memory root, so every process sees it.
+
 ## Embeddings: Ollama first, zero-dependency fallback always
 
 `memport` tries [Ollama](https://ollama.com)'s local `/api/embed`
@@ -95,12 +163,41 @@ memport-web --root /path --addr 127.0.0.1:8080
 MEMPORT_HOME=/path memport-web
 ```
 
-Dashboard/stats, recall, remember, a facts browser, and the wiki
-(browse + review/confirm the auto-filed queue) -- all screens, all
-wired to the live API, pure black background with yellow used
+`/` is a project landing page (what memport is, the three tiers,
+the four interfaces, install) and the app itself lives at `/app`.
+The app has a dashboard (stats, quick recall, entity chips, review
+queue count), a Captured page (what agents stored, newest first, with
+forget and pause/resume), recall, remember, a facts browser (with
+delete), the wiki (browse,
+filter, review/confirm the auto-filed queue) and a JSON export
+download (`GET /api/export`, the same bundle `memport export`
+writes). Searches and filters live in the URL (`/app#/recall?q=...`),
+`/` focuses search, and the sidebar folds into a top bar on phones.
+All screens are wired to the live API, pure black background with yellow used
 sparingly as a trust signal (see Design below) rather than as
 wallpaper. Design plan and rationale live in
 `docs/web-frontend-plan.md`.
+
+### Running it on a server (login)
+
+On your own machine there's no login: it binds to `127.0.0.1` and
+the OS user is the boundary. To host it (behind a TLS reverse proxy),
+turn on the built-in password login:
+
+```bash
+memport-web hash-password                      # reads a password on stdin, prints a hash
+export MEMPORT_WEB_PASSWORD_HASH='pbkdf2-sha256$...'
+export MEMPORT_WEB_SESSION_KEY="$(openssl rand -base64 32)"   # optional: logins survive restarts
+memport-web --addr 127.0.0.1:7417 --trust-proxy
+```
+
+With a hash set, only the landing page, `/login` and `/healthz` are
+public; `/app` and all of `/api/` need a session (HttpOnly,
+SameSite=Lax, HMAC-signed, 30 days). Five wrong passwords lock that
+IP out for 15 minutes. memport-web refuses to listen on a
+non-loopback address without a hash. Cross-site POSTs are refused
+with or without a login. Server setup (container image, compose file, Caddy site
+block) is in `docs/deploy.md` and `deploy/`.
 
 ### Design
 
@@ -115,6 +212,16 @@ literally is the color: gray outline -> yellow outline -> solid
 yellow), not used as decoration elsewhere.
 
 
+
+### Hosted mode (several people, one server)
+
+`memport-web --hosted --data DIR --base-url https://...` serves many
+accounts, each with its own memory: a waitlist, email + password
+logins, a per-account storage quota, an admin page that sees emails
+and sizes but no memory, and API tokens so hooks on other machines can
+save to it (`memport hooks install claude-code --remote URL
+--token-file FILE`). Backups: `memport-web admin backup`. Details,
+including what's isolated and how it's tested: [docs/hosted.md](docs/hosted.md).
 
 ## TUI
 
@@ -163,10 +270,20 @@ memport recall "anything about ci or testing"
 memport fact set self timezone MST
 memport fact get self timezone
 
+memport fact delete self timezone
+
+memport recent                       # what's been stored, newest first, with ids
+memport forget 42                    # delete one memory
+memport forget --source hook:claude-code:<session>
+memport pause / memport resume       # automatic capture off / on
+
 memport stats
 memport export backup.json   # facts + wiki index as portable JSON
                               # (vectors.db is binary -- copy the file directly for full portability)
 ```
+
+`memport remember` is for storing something by hand; agents normally
+capture on their own (see Automatic memory above).
 
 Root directory defaults to `~/.memport`; override with `--root <path>`
 or `$MEMPORT_HOME`.

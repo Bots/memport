@@ -22,6 +22,7 @@ import (
 	"github.com/Bots/memport/internal/chunking"
 	"github.com/Bots/memport/internal/curator"
 	"github.com/Bots/memport/internal/embeddings"
+	"github.com/Bots/memport/internal/redact"
 	"github.com/Bots/memport/internal/router"
 	"github.com/Bots/memport/internal/structured"
 	"github.com/Bots/memport/internal/vectorstore"
@@ -135,6 +136,9 @@ type RememberResult struct {
 	VectorChunks  int      `json:"vector_chunks"`
 	WikiSuggested bool     `json:"wiki_suggested"`
 	WikiTitleHint string   `json:"wiki_title_hint,omitempty"`
+	// Redacted lists the kinds of secret scrubbed out before storing
+	// (e.g. "github-token"). Empty when nothing was.
+	Redacted []string `json:"redacted,omitempty"`
 }
 
 // Remember routes and stores text across whichever tiers fit.
@@ -150,8 +154,13 @@ func (m *PortableMemory) Remember(text, entity, source string) (RememberResult, 
 		source = "unknown"
 	}
 
+	// Scrub before routing, so a secret can't reach any tier: not a
+	// fact value, not a vector chunk, not a wiki page.
+	scrubbed := redact.Text(text)
+	text = scrubbed.Text
+
 	decision := m.Router.RouteWrite(text)
-	result := RememberResult{Stored: true}
+	result := RememberResult{Stored: true, Redacted: scrubbed.Kinds}
 
 	for _, fact := range decision.Facts {
 		if err := m.Structured.Set(fact.Entity, fact.Key, fact.Value, source); err != nil {
@@ -190,7 +199,58 @@ func (m *PortableMemory) SetFact(entity, key, value, source string) error {
 	if source == "" {
 		source = "manual"
 	}
-	return m.Structured.Set(entity, key, value, source)
+	return m.Structured.Set(entity, key, redact.Text(value).Text, source)
+}
+
+// pauseFile marks automatic capture as paused. A file, not a setting
+// in a database, so every process (hooks, MCP server, web UI) sees
+// the same state and a user can check or clear it with plain ls/rm.
+const pauseFile = "capture-paused"
+
+// CapturePaused reports whether automatic capture (agent hooks, an
+// agent's own memport_remember calls) is switched off. Things a person
+// stores by hand are never blocked.
+func (m *PortableMemory) CapturePaused() bool {
+	_, err := os.Stat(filepath.Join(m.Root, pauseFile))
+	return err == nil
+}
+
+// SetCapturePaused switches automatic capture off (true) or on.
+func (m *PortableMemory) SetCapturePaused(paused bool) error {
+	path := filepath.Join(m.Root, pauseFile)
+	if !paused {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("memory: resume capture: %w", err)
+		}
+		return nil
+	}
+	if err := os.WriteFile(path, []byte("automatic capture paused; delete this file or run `memport resume` to turn it back on\n"), 0o644); err != nil {
+		return fmt.Errorf("memory: pause capture: %w", err)
+	}
+	return nil
+}
+
+// Forget deletes one vector chunk by id (ids show in Recent, the
+// CLI's `memport recent` and the web UI). Reports whether it existed.
+func (m *PortableMemory) Forget(id int64) (bool, error) {
+	return m.Vector.Delete(id)
+}
+
+// ForgetSource deletes every vector chunk stored under source, e.g.
+// one whole agent session ("hook:claude-code:<session>").
+func (m *PortableMemory) ForgetSource(source string) (int64, error) {
+	return m.Vector.DeleteSource(source)
+}
+
+// DeleteFact removes one structured fact. Reports whether it existed.
+func (m *PortableMemory) DeleteFact(entity, key string) (bool, error) {
+	return m.Structured.Delete(entity, key)
+}
+
+// Recent lists the newest stored chunks, newest first: what has been
+// captured, so it can be checked and forgotten.
+func (m *PortableMemory) Recent(limit int, sourcePrefix string) ([]vectorstore.Hit, error) {
+	return m.Vector.Recent(limit, sourcePrefix)
 }
 
 func (m *PortableMemory) GetFact(entity, key string) (*structured.Fact, error) {
@@ -301,7 +361,7 @@ func (m *PortableMemory) Recall(query string, topK int) (RecallResult, error) {
 }
 
 type Stats struct {
-	Root             string   `json:"root"`
+	Root             string   `json:"root,omitempty"`
 	Facts            int      `json:"facts"`
 	Entities         []string `json:"entities"`
 	VectorChunks     int      `json:"vector_chunks"`
@@ -309,6 +369,7 @@ type Stats struct {
 	WikiPages        int      `json:"wiki_pages"`
 	Embedder         string   `json:"embedder"`
 	StaleModelChunks int      `json:"stale_model_chunks,omitempty"`
+	CapturePaused    bool     `json:"capture_paused"`
 }
 
 func (m *PortableMemory) Stats() (Stats, error) {
@@ -345,6 +406,7 @@ func (m *PortableMemory) Stats() (Stats, error) {
 		WikiPages:        len(pages),
 		Embedder:         m.Embedder.Name(),
 		StaleModelChunks: staleCount,
+		CapturePaused:    m.CapturePaused(),
 	}, nil
 }
 

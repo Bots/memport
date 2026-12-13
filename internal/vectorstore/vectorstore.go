@@ -211,6 +211,94 @@ func (s *Store) DeleteSource(source string) (int64, error) {
 	return n, nil
 }
 
+// Delete removes one chunk by id. Reports whether it existed.
+func (s *Store) Delete(id int64) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM chunks WHERE id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// Recent lists the newest chunks, across every embedding model (a
+// chunk from another model still holds text worth seeing and
+// deleting). sourcePrefix filters by source, e.g. "hook:" for
+// everything captured by agent hooks. Score is always 0.
+func (s *Store) Recent(limit int, sourcePrefix string) ([]Hit, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	q := `SELECT id, text, source, tags, created FROM chunks`
+	var args []any
+	if sourcePrefix != "" {
+		q += ` WHERE substr(source, 1, ?) = ?`
+		args = append(args, len(sourcePrefix), sourcePrefix)
+	}
+	q += ` ORDER BY created DESC, id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Hit
+	for rows.Next() {
+		var h Hit
+		var created float64
+		if err := rows.Scan(&h.ID, &h.Text, &h.Source, &h.Tags, &created); err != nil {
+			return nil, err
+		}
+		h.Created = time.Unix(0, int64(created*1e9))
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// Chunk is one stored row, whatever model embedded it.
+type Chunk struct {
+	ID     int64
+	Text   string
+	Source string
+	Model  string
+}
+
+// All returns every chunk (text only, no vectors), oldest first.
+func (s *Store) All() ([]Chunk, error) {
+	rows, err := s.db.Query(`SELECT id, text, source, model FROM chunks ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Chunk
+	for rows.Next() {
+		var c Chunk
+		if err := rows.Scan(&c.ID, &c.Text, &c.Source, &c.Model); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Rewrite replaces a chunk's text and re-embeds it with the current
+// embedder (the old vector was computed from the old text).
+func (s *Store) Rewrite(id int64, text string) error {
+	vecs, err := s.embedder.Embed([]string{text})
+	if err != nil {
+		return fmt.Errorf("vectorstore: embed: %w", err)
+	}
+	_, err = s.db.Exec(`UPDATE chunks SET text = ?, model = ?, dim = ?, vector = ? WHERE id = ?`,
+		text, s.embedder.Name(), s.embedder.Dim(), encodeVector(vecs[0]), id)
+	return err
+}
+
+// BackupTo writes a consistent copy of the database to path.
+func (s *Store) BackupTo(path string) error {
+	_, err := s.db.Exec(`VACUUM INTO ?`, path)
+	return err
+}
+
 func (s *Store) Count() (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM chunks WHERE model = ?`, s.embedder.Name()).Scan(&n)

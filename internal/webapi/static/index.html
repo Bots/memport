@@ -3,26 +3,257 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>memport</title>
+<title>memport: bring your own memory</title>
+<meta name="description" content="Memory for AI agents that keeps itself: agents capture what matters and recall it before they answer, in plain local files you own, shared by every model you switch to.">
+<link rel="canonical" href="https://memport.botsone.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="memport">
+<meta property="og:title" content="memport: switch models, keep your memory">
+<meta property="og:description" content="Memory for AI agents that keeps itself: agents capture what matters and recall it before they answer, in plain local files you own, shared by every model you switch to.">
+<meta property="og:url" content="https://memport.botsone.dev/">
+<meta property="og:image" content="https://memport.botsone.dev/og.png">
+<meta property="og:image:secure_url" content="https://memport.botsone.dev/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="memport: Switch models. Keep your memory. Agents save what matters and recall it before they answer.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="memport: switch models, keep your memory">
+<meta name="twitter:description" content="Memory for AI agents that keeps itself: agents capture what matters and recall it before they answer, in plain local files you own, shared by every model you switch to.">
+<meta name="twitter:image" content="https://memport.botsone.dev/og.png">
+<meta name="twitter:image:alt" content="memport: Switch models. Keep your memory.">
+<meta name="theme-color" content="#000000">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/landing.css">
 </head>
-<body>
-<div class="shell">
-  <aside class="sidebar">
-    <div class="brand"><span class="caret">&gt;</span> memport</div>
-    <nav id="nav">
-      <a href="#/" data-route="#/">Dashboard</a>
-      <a href="#/recall" data-route="#/recall">Recall</a>
-      <a href="#/remember" data-route="#/remember">Remember</a>
-      <a href="#/facts" data-route="#/facts">Facts</a>
-      <a href="#/wiki" data-route="#/wiki">Wiki</a>
-      <a href="#/review" data-route="#/review">Review</a>
+<body class="landing">
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a href="/" class="brand"><span class="caret">&gt;</span> memport</a>
+    <nav class="topnav" aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#capture">Capture</a>
+      <a href="#install">Install</a>
+      <a href="#join" data-hosted hidden>Request access</a>
+      <a href="https://github.com/Bots/memport">GitHub</a>
     </nav>
-    <div class="sidebar-footer" id="sidebar-footer">connecting...</div>
-  </aside>
-  <main id="app">loading...</main>
-</div>
-<script src="/app.js"></script>
+    <a href="/app" class="btn btn-primary btn-sm" id="top-cta">Open app</a>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="eyebrow mono">BYOM / bring your own memory</p>
+      <h1>Switch models.<br>Keep your <span class="hl">memory</span>.</h1>
+      <p class="lede">
+        Your agents keep it for you: they save what's worth keeping as you work
+        and recall it before they answer. No "remember this", no re-explaining.
+        It lives in plain local files you own, so the next agent, on any model,
+        picks up exactly where the last one left off.
+      </p>
+      <div class="cta-row">
+        <a href="/app" class="btn btn-primary">Open your memory</a>
+        <a href="#install" class="btn btn-ghost">Install</a>
+      </div>
+      <p class="live-stats mono" id="live-stats" hidden></p>
+    </div>
+
+    <figure class="terminal" aria-label="Example: two agents sharing memport, nobody asks them to remember">
+      <div class="terminal-bar"><span class="mono">two agents, one memory</span><span class="mono muted">~/.memport</span></div>
+<pre class="terminal-body"><span class="r">-- mon / agent A, via MCP ----------------</span>
+<span class="u">you  </span> btw I'm on neovim now. anyway, the CI
+       test on the api repo keeps flaking
+<span class="m">       &#8627; memport_remember</span><span class="o">  (the agent's own call)</span>
+<span class="a">agent</span> Looks like a race in the cache warmup.
+
+<span class="r">-- fri / agent B, new model, via hooks ----</span>
+<span class="u">you  </span> set up my editor for the api repo
+<span class="m">       &#8627; recalled before the reply</span>
+<span class="o">         (0.41) "...on neovim now... api repo</span>
+<span class="o">                 CI test keeps flaking..."</span>
+<span class="a">agent</span> Here's a neovim + gopls setup for it.
+       Did the warmup fix land? <span class="cursor"></span></pre>
+    </figure>
+  </div>
+</section>
+
+<section class="pillars">
+  <div class="wrap pillar-grid">
+    <div class="pillar">
+      <h3>Nobody says "remember"</h3>
+      <p>Hooked into your agent, every turn is captured and relevant memory is recalled before each reply. Over MCP, the agent saves and looks things up on its own.</p>
+    </div>
+    <div class="pillar">
+      <h3>Files you own</h3>
+      <p>SQLite and markdown in <code>~/.memport</code>, in one static Go binary. Formats that will still open in twenty years.</p>
+    </div>
+    <div class="pillar">
+      <h3>Any model, any agent</h3>
+      <p>Every agent you point at the same directory shares one memory. Switch models next month and nothing starts over.</p>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="section">
+  <div class="wrap">
+    <p class="section-kicker mono">01 / how it works</p>
+    <h2>Three tiers, one router.</h2>
+    <p class="section-lede">Whatever your agents capture is routed to where it belongs, automatically. Everything lands in the vector tier at minimum, so nothing is silently dropped when a heuristic misses.</p>
+
+    <div class="tier-grid">
+      <article class="tier">
+        <div class="tier-head"><span class="mono tier-num">A</span><h3>Structured</h3></div>
+        <p>Exact facts: preferences, settings, a person's email, a repo URL.</p>
+        <pre class="snippet">self.timezone = MST
+self.favorite_editor = neovim</pre>
+        <p class="tier-store mono">facts.db / SQLite key-value</p>
+      </article>
+      <article class="tier">
+        <div class="tier-head"><span class="mono tier-num">B</span><h3>Vector</h3></div>
+        <p>Fuzzy semantic recall: "what did I say about CI flakiness?"</p>
+        <pre class="snippet">(0.83) race condition in the
+       cache warmup step</pre>
+        <p class="tier-store mono">vectors.db / cosine search</p>
+      </article>
+      <article class="tier">
+        <div class="tier-head"><span class="mono tier-num">C</span><h3>Wiki</h3></div>
+        <p>Curated, cross-linked pages worth reading, not just retrieving.</p>
+        <pre class="snippet">wiki/concepts/ci-flakes.md
+  confidence: <span class="y">high</span>
+  links: [[cache-warmup]]</pre>
+        <p class="tier-store mono">markdown / LLM-wiki convention</p>
+      </article>
+    </div>
+
+    <div class="route-demo">
+      <div class="route-row">
+        <span class="route-in mono">"my favorite editor is neovim"</span>
+        <span class="route-arrow mono" aria-hidden="true">&rarr;</span>
+        <span class="route-out"><span class="tag tag-on">structured</span><span class="tag tag-on">vector</span><span class="tag">wiki</span></span>
+      </div>
+      <div class="route-row">
+        <span class="route-in mono">"spent the afternoon debugging a flaky CI test..."</span>
+        <span class="route-arrow mono" aria-hidden="true">&rarr;</span>
+        <span class="route-out"><span class="tag">structured</span><span class="tag tag-on">vector</span><span class="tag tag-review">wiki: needs review</span></span>
+      </div>
+    </div>
+    <p class="fine">Auto-filed wiki pages start at <span class="pill pill-low">low</span> confidence. Curation tops out at <span class="pill pill-medium">medium</span>. Only a human Confirm reaches <span class="pill pill-high">high</span>.</p>
+  </div>
+</section>
+
+<section id="capture" class="section">
+  <div class="wrap">
+    <p class="section-kicker mono">02 / capture</p>
+    <h2>It fills itself in.</h2>
+    <p class="section-lede">Wire memport into your agent once. From then on capture and recall happen on their own. The manual tools are there for when you want to look or nudge.</p>
+
+    <div class="tabs" data-tabs>
+      <div class="tab-list" role="tablist" aria-label="Ways memory gets captured">
+        <button role="tab" aria-selected="true" aria-controls="tab-hooks" id="t-hooks">Agent hooks</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-mcp" id="t-mcp" tabindex="-1">MCP</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-manual" id="t-manual" tabindex="-1">By hand</button>
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="tab-hooks" aria-labelledby="t-hooks">
+        <p><strong>Fully automatic.</strong> One command wires memport into your agent: every turn is captured, and relevant memory is recalled into context before each reply. No tool calls, nothing for you or the model to remember to do.</p>
+<pre class="snippet">memport hooks install claude-code   <span class="muted"># recall on prompt, capture on stop, archive before compaction</span>
+memport hooks install hermes        <span class="muted"># as a Hermes memory provider</span>
+
+<span class="muted"># any other agent with hooks: text on stdin, always exits 0</span>
+memport hook capture --source myagent:&lt;session&gt;   <span class="muted"># after each turn</span>
+memport hook recall                               <span class="muted"># before each reply</span></pre>
+        <p class="fine">Secrets (API keys, tokens, passwords) are scrubbed before anything is stored. <code>memport pause</code> stops capture; <code>memport recent</code> and <code>memport forget</code> show and delete what was kept.</p>
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="tab-mcp" aria-labelledby="t-mcp" hidden>
+        <p><strong>Agent-driven.</strong> Add the MCP server and the agent decides when to save and when to look things up. memport's server instructions tell it to remember what's worth keeping and recall before answering, so you don't have to ask. How diligent it is depends on the model.</p>
+<pre class="snippet">{
+  "mcpServers": {
+    "memport": {
+      "command": "/path/to/memport-mcp",
+      "env": { "MEMPORT_HOME": "/home/you/.memport" }
+    }
+  }
+}</pre>
+        <p class="fine mono">tools: memport_remember / memport_recall / memport_set_fact / memport_get_fact / memport_stats</p>
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="tab-manual" aria-labelledby="t-manual" hidden>
+        <p><strong>Optional.</strong> The same memory from a terminal or browser: look things up, pin a fact exactly, review wiki pages, export. Never required for capture.</p>
+<pre class="snippet">memport recall "what did we decide about the api repo"
+memport fact set self timezone MST     <span class="muted"># pin something exact</span>
+memport-tui                            <span class="muted"># same, interactively</span>
+memport-web                            <span class="muted"># dashboard, facts, wiki review</span>
+memport export backup.json</pre>
+      </div>
+    </div>
+    <p class="fine">CLI, MCP server, TUI and web UI are thin shells over the same <code>PortableMemory</code>: no parallel code paths, no behaviour drift.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap split">
+    <div>
+      <p class="section-kicker mono">03 / embeddings</p>
+      <h2>Ollama first. Always a fallback.</h2>
+      <p>memport calls Ollama's local <code>/api/embed</code> for real neural embeddings: no API key, no outbound call. If Ollama isn't running, it falls back to a pure-Go hashed bag-of-words embedder, so recall always works.</p>
+      <p class="muted">Keeping inference out of the binary keeps it cgo-free, and embedding quality can improve without a new memport release.</p>
+    </div>
+    <pre class="snippet big">ollama pull nomic-embed-text
+memport stats
+
+  "embedder": "<span class="y">ollama:nomic-embed-text</span>"
+  # or "hash-bow-fallback"</pre>
+  </div>
+</section>
+
+<section id="install" class="section">
+  <div class="wrap">
+    <p class="section-kicker mono">04 / install</p>
+    <h2>Build it. Wire it in once. Forget about it.</h2>
+<pre class="snippet big"><span class="muted"># fully static, no cgo anywhere in the dependency tree</span>
+git clone https://github.com/Bots/memport && cd memport
+CGO_ENABLED=0 go build -o bin/ ./cmd/...
+
+bin/memport hooks install claude-code   <span class="muted"># or hermes, or the MCP config above</span>
+bin/memport-web    <span class="muted"># see what it has captured: http://127.0.0.1:7417</span></pre>
+    <div class="cta-row">
+      <a href="/app" class="btn btn-primary">Open your memory</a>
+      <a href="https://github.com/Bots/memport" class="btn btn-ghost">Source on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<section id="join" class="section" data-hosted hidden>
+  <div class="wrap split">
+    <div>
+      <p class="section-kicker mono">05 / hosted</p>
+      <h2>Want a memory here?</h2>
+      <p>This server hosts memport for a few people. Ask for an account and you'll get a personal link once you're let in. Each account's memory is its own: nobody else can see it, including the admin, who only sees email addresses and how much space each account uses.</p>
+      <p class="muted">Or skip the waiting: memport is one binary that runs on your own machine. <a href="/privacy.html">What this server keeps</a>.</p>
+    </div>
+    <form id="join-form" class="join-form" novalidate>
+      <label for="join-email">Email</label>
+      <input type="email" id="join-email" name="email" autocomplete="email" required>
+      <label for="join-note">What would you use it with? <span class="muted">(optional)</span></label>
+      <input type="text" id="join-note" name="note" maxlength="500" autocomplete="off">
+      <div class="hp" aria-hidden="true"><label for="join-website">Leave this empty</label><input type="text" id="join-website" name="website" tabindex="-1" autocomplete="off"></div>
+      <button type="submit" class="btn btn-primary">Request access</button>
+      <p class="join-result" id="join-result" role="status" hidden></p>
+    </form>
+  </div>
+</section>
+
+<footer class="footer">
+  <div class="wrap footer-inner mono">
+    <span><span class="caret">&gt;</span> memport / MIT licensed</span>
+    <span class="muted"><a href="/privacy.html">privacy</a> / local-first: this page made no outbound requests</span>
+  </div>
+</footer>
+
+<script src="/landing.js"></script>
 </body>
 </html>

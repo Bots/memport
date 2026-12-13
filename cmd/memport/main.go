@@ -9,6 +9,8 @@
 //	memport confirm queries/some-page-slug
 //	memport stats
 //	memport export backup.json
+//	memport recent / forget 123 / pause / resume
+//	memport hooks install claude-code
 package main
 
 import (
@@ -103,11 +105,12 @@ func main() {
 		entity := fs.String("entity", "self", "who/what this is about")
 		source := fs.String("source", "cli", "label for where this came from")
 		rootArg := fs.String("root", defaultRoot(), "memory root dir")
+		auto := fs.Bool("auto", false, "automatic capture: store nothing while capture is paused")
 		parseFlags(fs, rest)
 		if fs.NArg() < 1 {
 			fail(fmt.Errorf("usage: memport remember \"<text>\""))
 		}
-		cmdRemember(*rootArg, fs.Arg(0), *entity, *source)
+		cmdRemember(*rootArg, fs.Arg(0), *entity, *source, *auto)
 
 	case "recall":
 		fs := flag.NewFlagSet("recall", flag.ExitOnError)
@@ -140,8 +143,16 @@ func main() {
 				fail(fmt.Errorf("usage: memport fact get <entity> <key>"))
 			}
 			cmdFactGet(*rootArg, fs.Arg(0), fs.Arg(1))
+		case "delete", "rm":
+			fs := flag.NewFlagSet("fact delete", flag.ExitOnError)
+			rootArg := fs.String("root", defaultRoot(), "memory root dir")
+			parseFlags(fs, rest[1:])
+			if fs.NArg() < 2 {
+				fail(fmt.Errorf("usage: memport fact delete <entity> <key>"))
+			}
+			cmdFactDelete(*rootArg, fs.Arg(0), fs.Arg(1))
 		default:
-			fail(fmt.Errorf("unknown fact subcommand %q (want set|get)", rest[0]))
+			fail(fmt.Errorf("unknown fact subcommand %q (want set|get|delete)", rest[0]))
 		}
 
 	case "stats":
@@ -183,6 +194,21 @@ func main() {
 		}
 		cmdConfirm(*rootArg, fs.Arg(0))
 
+	case "recent":
+		cmdRecent(rest)
+	case "forget":
+		cmdForget(rest)
+	case "pause":
+		cmdPause(rest, true)
+	case "resume":
+		cmdPause(rest, false)
+	case "scrub":
+		cmdScrub(rest)
+	case "hook":
+		cmdHook(rest)
+	case "hooks":
+		cmdHooks(rest)
+
 	case "-h", "--help", "help":
 		printUsage()
 
@@ -197,15 +223,31 @@ func printUsage() {
 	fmt.Println(`portable memory for LLMs
 
 usage:
-  memport remember "<text>" [--entity E] [--source S] [--root PATH]
+  memport remember "<text>" [--entity E] [--source S] [--auto] [--root PATH]
   memport recall "<query>" [--top-k N] [--root PATH]
   memport fact set <entity> <key> <value> [--root PATH]
   memport fact get <entity> <key> [--root PATH]
+  memport fact delete <entity> <key> [--root PATH]
+  memport recent [--limit N] [--source PREFIX] [--json] [--root PATH]
+  memport forget <id>... | --source <source> [--root PATH]
+  memport pause | resume [--root PATH]
+  memport scrub [--dry-run] [--wiki] [--json] [--root PATH]   remove secrets already stored
   memport review [--root PATH]
   memport curate [--model NAME] [--ollama-url URL] [--dry-run] [--root PATH]
   memport confirm <category>/<slug> [--root PATH]
   memport stats [--root PATH]
   memport export <path> [--root PATH]
+
+automatic memory (agents call these; you run install once):
+  memport hooks install|uninstall claude-code [--settings FILE] [--root PATH] [--dry-run]
+  memport hooks install|uninstall hermes [--dry-run]
+  memport hook capture [--source S] [--root PATH]    turn text on stdin
+  memport hook recall [--top-k N] [--min-score F]     prompt on stdin, context on stdout
+  memport hook claude-code prompt|stop|pre-compact    Claude Code hook payload on stdin
+
+secrets (API keys, tokens, passwords, private keys) are scrubbed before
+anything is stored (scrub cleans data stored before that). pause stops automatic capture (hooks, --auto, agents'
+own MCP saves); recall and storing by hand keep working.
 
 root defaults to $MEMPORT_HOME or ~/.memport
 set $MEMPORT_WIKI_PATH to point the wiki tier at an existing directory
@@ -221,12 +263,16 @@ to at most "medium", never "high". confirm is the human-only path to
 "high" confidence.`)
 }
 
-func cmdRemember(root, text, entity, source string) {
+func cmdRemember(root, text, entity, source string, auto bool) {
 	mem, err := openMem(root)
 	if err != nil {
 		fail(err)
 	}
 	defer mem.Close()
+	if auto && mem.CapturePaused() {
+		printJSON(memory.RememberResult{Stored: false, Reason: "capture paused"})
+		return
+	}
 	result, err := mem.Remember(text, entity, source)
 	if err != nil {
 		fail(err)
@@ -296,47 +342,10 @@ func cmdExport(root, path string) {
 	}
 	defer mem.Close()
 
-	type factEntry struct {
-		Entity  string  `json:"entity"`
-		Key     string  `json:"key"`
-		Value   string  `json:"value"`
-		Source  string  `json:"source"`
-		Updated float64 `json:"updated"`
-	}
-	type bundle struct {
-		Facts            []factEntry `json:"facts"`
-		VectorChunkCount int         `json:"vector_chunk_count"`
-		WikiPageCount    int         `json:"wiki_page_count"`
-		Root             string      `json:"root"`
-	}
-
-	entities, err := mem.Structured.AllEntities()
+	b, err := mem.Export()
 	if err != nil {
 		fail(err)
 	}
-	var facts []factEntry
-	for _, e := range entities {
-		fl, err := mem.Structured.EntityFacts(e)
-		if err != nil {
-			fail(err)
-		}
-		for _, f := range fl {
-			facts = append(facts, factEntry{
-				Entity: f.Entity, Key: f.Key, Value: f.Value,
-				Source: f.Source, Updated: float64(f.Updated.UnixNano()) / 1e9,
-			})
-		}
-	}
-	vecCount, err := mem.Vector.Count()
-	if err != nil {
-		fail(err)
-	}
-	pages, err := mem.Wiki.ListPages()
-	if err != nil {
-		fail(err)
-	}
-
-	b := bundle{Facts: facts, VectorChunkCount: vecCount, WikiPageCount: len(pages), Root: mem.Root}
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		fail(err)
