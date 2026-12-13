@@ -28,6 +28,9 @@ const (
 	// DefaultMinScore drops weak vector hits from injected context.
 	// Junk context is worse than none: the model may act on it.
 	DefaultMinScore = 0.25
+	// StaleUnreviewedDays: after this long without review, auto-filed
+	// wiki pages are left out of automatic (hook) recall.
+	StaleUnreviewedDays = 14
 )
 
 // Turn formats one exchange the way every integration stores it.
@@ -97,11 +100,24 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 		text := strings.Join(strings.Fields(h.Text), " ")
 		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.Format("2006-01-02"), h.Score, truncate(text, 400)))
 	}
-	for i, w := range res.WikiMatches {
-		if i == 3 {
+	shown := 0
+	for _, w := range res.WikiMatches {
+		if shown == 3 {
 			break
 		}
-		lines = append(lines, fmt.Sprintf("- wiki %s/%s: %s", w.Category, w.Slug, truncate(strings.TrimSpace(w.Line), 200)))
+		// An unreviewed page nobody has looked at for weeks stops being
+		// pushed into every prompt: if the review queue is ignored, its
+		// pages fade instead of being read forever with a label nobody
+		// notices. They stay on the Review page and in explicit recall.
+		if w.Unreviewed && w.AgeDays > StaleUnreviewedDays {
+			continue
+		}
+		where := w.Category + "/" + w.Slug
+		if label := w.TrustLabel(); label != "" {
+			where += " (" + label + ")"
+		}
+		lines = append(lines, fmt.Sprintf("- wiki %s: %s", where, truncate(strings.TrimSpace(w.Line), 200)))
+		shown++
 	}
 	if len(lines) == 0 {
 		return "", nil

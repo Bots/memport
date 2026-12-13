@@ -555,6 +555,31 @@ type SearchResult struct {
 	Category string
 	Slug     string
 	Line     string
+	// Review state from the page's frontmatter, so whoever shows the
+	// match can say how far to trust it.
+	Confidence string
+	Unreviewed bool // still tagged auto-filed: nobody (human or curator) has looked
+	Confirmed  bool // a human confirmed it
+	AgeDays    int  // days since created; 0 if unknown
+}
+
+// TrustLabel is a short note on how far to trust a page, e.g.
+// "unreviewed, 16 days old, low confidence"; "" when nothing is known.
+func (r SearchResult) TrustLabel() string {
+	var parts []string
+	switch {
+	case r.Confirmed:
+		parts = append(parts, "human-confirmed")
+	case r.Unreviewed:
+		parts = append(parts, "unreviewed")
+		if r.AgeDays > 0 {
+			parts = append(parts, fmt.Sprintf("%d days old", r.AgeDays))
+		}
+	}
+	if r.Confidence != "" && !r.Confirmed {
+		parts = append(parts, r.Confidence+" confidence")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Search is a plain substring search across all pages. Returns the
@@ -582,11 +607,19 @@ func (s *Store) Search(term string) ([]SearchResult, error) {
 			}
 			for _, line := range strings.Split(string(b), "\n") {
 				if strings.Contains(strings.ToLower(line), termLower) {
-					results = append(results, SearchResult{
-						Category: cat,
-						Slug:     strings.TrimSuffix(name, ".md"),
-						Line:     strings.TrimSpace(line),
-					})
+					fm := ParseFrontmatter(string(b))
+					r := SearchResult{
+						Category:   cat,
+						Slug:       strings.TrimSuffix(name, ".md"),
+						Line:       strings.TrimSpace(line),
+						Confidence: fm.Fields["confidence"],
+						Unreviewed: hasTag(fm.Tags, "auto-filed"),
+						Confirmed:  hasTag(fm.Tags, "human-confirmed"),
+					}
+					if created, err := time.Parse("2006-01-02", fm.Fields["created"]); err == nil {
+						r.AgeDays = int(time.Since(created).Hours() / 24)
+					}
+					results = append(results, r)
 					break
 				}
 			}
