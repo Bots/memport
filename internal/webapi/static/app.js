@@ -322,7 +322,9 @@ async function renderRecall(params) {
 function renderRecallResult(r, q) {
   const facts = (r.Facts || []).map((f) => `<li class="mono"><span class="muted">${escapeHtml(f.Entity)}.</span>${escapeHtml(f.Key)} = <strong>${escapeHtml(f.Value)}</strong></li>`).join("");
   const hits = (r.VectorHits || []).map((h) => `<li><span class="score mono">${h.Score.toFixed(2)}</span><span>${escapeHtml(h.Text)}</span></li>`).join("");
-  const wiki = (r.WikiMatches || []).map((w) => `<li><a href="${wikiHref(w.Category, w.Slug)}" class="mono">${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}</a> <span class="muted">${escapeHtml(w.Line)}</span></li>`).join("");
+  const trust = (w) => w.Confirmed ? '<span class="chip mono">confirmed</span>'
+    : w.Unreviewed ? `<span class="chip mono" title="filed automatically; nobody has reviewed it">unreviewed${w.AgeDays ? ", " + w.AgeDays + "d" : ""}</span>` : "";
+  const wiki = (r.WikiMatches || []).map((w) => `<li><a href="${wikiHref(w.Category, w.Slug)}" class="mono">${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}</a> ${trust(w)} <span class="muted">${escapeHtml(w.Line)}</span></li>`).join("");
   if (!facts && !hits && !wiki) {
     return emptyState(`Nothing found for "${escapeHtml(q)}".`, `Try other words, or <a href="#/remember">remember something</a> first.`);
   }

@@ -303,7 +303,11 @@ func (r RecallResult) AsText() string {
 			if len(line) > 150 {
 				line = line[:150]
 			}
-			fmt.Fprintf(&b, "- [%s/%s] %s\n", w.Category, w.Slug, line)
+			if label := w.TrustLabel(); label != "" {
+				fmt.Fprintf(&b, "- [%s/%s] (%s) %s\n", w.Category, w.Slug, label, line)
+			} else {
+				fmt.Fprintf(&b, "- [%s/%s] %s\n", w.Category, w.Slug, line)
+			}
 		}
 		parts = append(parts, strings.TrimRight(b.String(), "\n"))
 	}
