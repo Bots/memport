@@ -287,7 +287,7 @@ async function renderRecall(params) {
     const out = document.getElementById("recall-results");
     out.innerHTML = loading("searching...");
     try {
-      const r = await postJSON("/api/recall", { q });
+      const r = await postJSON("/api/recall", { q, k: 10 });
       out.innerHTML = renderRecallResult(r, q);
     } catch (e) {
       out.innerHTML = errorBox(e);

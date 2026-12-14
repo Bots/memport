@@ -240,3 +240,52 @@ func TestRewriteHealsDuplicatedHeadings(t *testing.T) {
 		t.Fatalf("body lost:\n%s", raw)
 	}
 }
+
+func TestSearchMatchesQueryWords(t *testing.T) {
+	s, err := Open(t.TempDir(), "test domain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]string{
+		"Api repo":     "Go service, deploys from main via CI.\nCI flakes usually mean a race in startup order.",
+		"Deploys":      "Staging sits behind Caddy.\nRoll back by redeploying the previous image tag.",
+		"Cache warmup": "the cache warmup test is fixed now",
+	}
+	for title, body := range pages {
+		if _, err := s.WritePageMeta(title, body, "concepts", nil, "test", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slugs := func(q string) []string {
+		t.Helper()
+		res, err := s.Search(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range res {
+			out = append(out, r.Slug+": "+r.Line)
+		}
+		return out
+	}
+
+	got := slugs("why does CI keep failing on the api repo?")
+	if len(got) != 1 || !strings.HasPrefix(got[0], "api-repo: ") {
+		t.Errorf("a question should find the page by its words: %q", got)
+	}
+	if got := slugs("cache warmup"); len(got) != 1 || !strings.HasPrefix(got[0], "cache-warmup: ") {
+		t.Errorf("the exact phrase should still match: %q", got)
+	}
+	if got := slugs("how do we deploy?"); len(got) != 2 {
+		t.Errorf(`"deploy" should match "deploys": want api-repo and deploys, got %q`, got)
+	}
+	if got := slugs("why is the moon purple"); len(got) != 0 {
+		t.Errorf("unrelated words should find nothing: %q", got)
+	}
+	if got := slugs("staging caddy image"); len(got) != 1 {
+		t.Errorf("several words on one page: %q", got)
+	}
+	if got := slugs("is it in the"); len(got) != 0 {
+		t.Errorf("stop words alone should find nothing: %q", got)
+	}
+}
