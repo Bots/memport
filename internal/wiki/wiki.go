@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var DefaultCategories = []string{"entities", "concepts", "comparisons", "queries"}
@@ -601,11 +602,25 @@ func (r SearchResult) TrustLabel() string {
 	return strings.Join(parts, ", ")
 }
 
-// Search is a plain substring search across all pages. Returns the
-// first matching line per page.
+// Search finds pages for a query. A page whose text contains the whole
+// query (case ignored) comes first, with its first matching line, as
+// before. Otherwise a page matches on the query's words: stop words are
+// dropped, a word matches whole words in the page (plus short suffixes,
+// so "deploy" finds "deploys"), and the page must contain at least two of
+// them (or the only one, for a one-word query). Pages that match more
+// words rank higher; the line shown is the body line with the most words.
 func (s *Store) Search(term string) ([]SearchResult, error) {
-	termLower := strings.ToLower(term)
-	var results []SearchResult
+	termLower := strings.ToLower(strings.TrimSpace(term))
+	kws := searchKeywords(term)
+	need := 2
+	if len(kws) < need {
+		need = len(kws)
+	}
+	type scored struct {
+		r     SearchResult
+		score int
+	}
+	var found []scored
 	for _, cat := range DefaultCategories {
 		dir := filepath.Join(s.Path, cat)
 		entries, err := os.ReadDir(dir)
@@ -624,27 +639,122 @@ func (s *Store) Search(term string) ([]SearchResult, error) {
 			if err != nil {
 				continue
 			}
-			for _, line := range strings.Split(string(b), "\n") {
-				if strings.Contains(strings.ToLower(line), termLower) {
-					fm := ParseFrontmatter(string(b))
-					r := SearchResult{
-						Category:   cat,
-						Slug:       strings.TrimSuffix(name, ".md"),
-						Line:       strings.TrimSpace(line),
-						Confidence: fm.Fields["confidence"],
-						Unreviewed: hasTag(fm.Tags, "auto-filed"),
-						Confirmed:  hasTag(fm.Tags, "human-confirmed"),
+			raw := string(b)
+			slug := strings.TrimSuffix(name, ".md")
+			line, score := "", 0
+			if termLower != "" {
+				for _, l := range strings.Split(raw, "\n") {
+					if strings.Contains(strings.ToLower(l), termLower) {
+						line, score = strings.TrimSpace(l), len(kws)+1000
+						break
 					}
-					if created, err := time.Parse("2006-01-02", fm.Fields["created"]); err == nil {
-						r.AgeDays = int(time.Since(created).Hours() / 24)
-					}
-					results = append(results, r)
-					break
 				}
+			}
+			fm := ParseFrontmatter(raw)
+			if line == "" && need > 0 {
+				line, score = bestWordLine(slug, fm.Body, kws)
+				if score < need {
+					continue
+				}
+			}
+			if line == "" {
+				continue
+			}
+			r := SearchResult{
+				Category:   cat,
+				Slug:       slug,
+				Line:       line,
+				Confidence: fm.Fields["confidence"],
+				Unreviewed: hasTag(fm.Tags, "auto-filed"),
+				Confirmed:  hasTag(fm.Tags, "human-confirmed"),
+			}
+			if created, err := time.Parse("2006-01-02", fm.Fields["created"]); err == nil {
+				r.AgeDays = int(time.Since(created).Hours() / 24)
+			}
+			found = append(found, scored{r, score})
+		}
+	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].score > found[j].score })
+	results := make([]SearchResult, len(found))
+	for i, f := range found {
+		results[i] = f.r
+	}
+	return results, nil
+}
+
+var searchStopWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`a about again all an and any are as at be been but by can could did do does
+		for from get got had has have how i if in into is it its just keep me my no not now of on or our should so
+		still that the their them then there these they this to up us use was we were what when where which who why
+		will with would you your`) {
+		searchStopWords[w] = true
+	}
+}
+
+// searchWords splits text into lower-case words of letters and digits.
+func searchWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// searchKeywords is the query's distinct words, stop words left out.
+func searchKeywords(q string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range searchWords(q) {
+		if searchStopWords[w] || seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	return out
+}
+
+func wordMatches(kw, w string) bool {
+	return w == kw || (len(kw) >= 3 && strings.HasPrefix(w, kw) && len(w)-len(kw) <= 3)
+}
+
+func countKeywords(kws, words []string) int {
+	n := 0
+	for _, kw := range kws {
+		for _, w := range words {
+			if wordMatches(kw, w) {
+				n++
+				break
 			}
 		}
 	}
-	return results, nil
+	return n
+}
+
+// bestWordLine counts the query words found anywhere in the page (its
+// name included) and picks the body line, headings aside, with the most.
+func bestWordLine(slug, body string, kws []string) (string, int) {
+	score := countKeywords(kws, append(searchWords(slug), searchWords(body)...))
+	if score == 0 {
+		return "", 0
+	}
+	best, bestN, first := "", 0, ""
+	for _, l := range strings.Split(body, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if first == "" {
+			first = l
+		}
+		if n := countKeywords(kws, searchWords(l)); n > bestN {
+			best, bestN = l, n
+		}
+	}
+	if best == "" {
+		best = first
+	}
+	return best, score
 }
 
 type PageRef struct {
