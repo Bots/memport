@@ -315,6 +315,9 @@
 .mnav nav a:last-child { border-bottom: 0; }
 .mnav nav a:hover { color: var(--yellow); text-decoration: none; }
 
+/* the 30-second video */
+.watch { border: 1px solid var(--border); background: var(--bg-raised); padding: 0.75rem; }
+.watch-video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
 
 /* architecture: captions with a full-size link; walkthroughs folded */
 .arch-figure figcaption { display: flex; gap: 1rem; align-items: baseline; }
@@ -329,3 +332,4 @@
 @media (max-width: 760px) { .arch-hint { display: inline; } }
 @media (max-width: 420px) { .terminal-body { font-size: 0.68rem; } }
 @media (max-width: 640px) { .mnav { display: block; } }
+.watch { max-width: 1040px; }
