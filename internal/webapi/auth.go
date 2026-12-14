@@ -162,7 +162,7 @@ func isPublic(r *http.Request) bool {
 	switch p {
 	case "/", "/index.html", "/landing.css", "/landing.js", "/styles.css", "/favicon.svg", "/og.png", "/privacy.html",
 		"/login", "/login.js", "/healthz",
-		"/arch-high-level.png", "/arch-low-level.png":
+		"/memport-walkthrough.mp4", "/memport-walkthrough-poster.jpg", "/arch-high-level.png", "/arch-low-level.png":
 		return true
 	}
 	return strings.HasPrefix(p, "/fonts/") && !strings.Contains(p, "..")
