@@ -96,7 +96,7 @@ func (r *Remote) Capture(text, source string) (CaptureResult, error) {
 		return CaptureResult{Skipped: "trivial"}, nil
 	}
 	if len(text) > MaxCaptureChars {
-		text = truncate(text, MaxCaptureChars)
+		text = keepEnds(text, MaxCaptureChars)
 	}
 	scrubbed := redact.Text(text)
 	var out struct {

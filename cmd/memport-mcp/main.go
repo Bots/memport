@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Bots/memport/internal/memory"
+	"github.com/Bots/memport/internal/version"
 )
 
 var mem *memory.PortableMemory
@@ -30,8 +32,46 @@ type recallInput struct {
 
 type statsInput struct{}
 
+type forgetInput struct {
+	IDs []int64 `json:"ids" jsonschema:"the memory numbers to delete, as memport_recall shows them (#12 is 12)"`
+}
+
 func textResult(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
+}
+
+// jsonResult shows v as indented JSON, which agents read reliably
+// (Go's %+v struct dump isn't meant for them).
+func jsonResult(v any) *mcp.CallToolResult {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return textResult(fmt.Sprint(v))
+	}
+	return textResult(string(b))
+}
+
+type forgetResult struct {
+	Forgotten []int64 `json:"forgotten"`
+	NotFound  []int64 `json:"not_found,omitempty"`
+}
+
+func toolForget(ctx context.Context, req *mcp.CallToolRequest, in forgetInput) (*mcp.CallToolResult, any, error) {
+	if len(in.IDs) == 0 {
+		return nil, nil, fmt.Errorf("give the ids of the memories to forget (from memport_recall)")
+	}
+	res := forgetResult{Forgotten: []int64{}}
+	for _, id := range in.IDs {
+		ok, err := mem.Forget(id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			res.Forgotten = append(res.Forgotten, id)
+		} else {
+			res.NotFound = append(res.NotFound, id)
+		}
+	}
+	return jsonResult(res), res, nil
 }
 
 // pausedMsg answers a save while the user has paused capture. Worded
@@ -50,7 +90,7 @@ func toolRemember(ctx context.Context, req *mcp.CallToolRequest, in rememberInpu
 	if err != nil {
 		return nil, nil, err
 	}
-	return textResult(fmt.Sprintf("%+v", result)), result, nil
+	return jsonResult(result), result, nil
 }
 
 func toolRecall(ctx context.Context, req *mcp.CallToolRequest, in recallInput) (*mcp.CallToolResult, any, error) {
@@ -71,12 +111,17 @@ func toolStats(ctx context.Context, req *mcp.CallToolRequest, in statsInput) (*m
 	if err != nil {
 		return nil, nil, err
 	}
-	return textResult(fmt.Sprintf("%+v", stats)), stats, nil
+	return jsonResult(stats), stats, nil
 }
 
 func main() {
 	root := flag.String("root", "", "memory root dir (default: $MEMPORT_HOME or ~/.memport)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("memport-mcp " + version.String())
+		return
+	}
 
 	r := *root
 	if r == "" {
@@ -93,13 +138,14 @@ func main() {
 	}
 	defer mem.Close()
 
-	server := mcp.NewServer(&mcp.Implementation{Name: "memport", Version: "0.1.0"}, &mcp.ServerOptions{
+	server := mcp.NewServer(&mcp.Implementation{Name: "memport", Version: version.String()}, &mcp.ServerOptions{
 		Instructions: "Portable, local-first memory for LLMs. Call memport_remember after " +
 			"learning anything worth keeping about the user or their projects. Call " +
 			"memport_recall before answering anything that might depend on prior context. " +
 			"The memory is plain local files, shared across every agent pointed at the same " +
 			"root, so it survives switching models. Don't save passwords, API keys or tokens " +
-			"(memport scrubs them anyway).",
+			"(memport scrubs them anyway). Call memport_forget only when the user asks you to " +
+			"forget or delete something, with the ids memport_recall showed.",
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -111,6 +157,11 @@ func main() {
 		Name:        "memport_recall",
 		Description: "Look up prior memory relevant to a query: stored memories and the user's wiki pages.",
 	}, toolRecall)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "memport_forget",
+		Description: "Delete memories by id (the #numbers memport_recall shows). Only when the user asks to forget something.",
+	}, toolForget)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "memport_stats",

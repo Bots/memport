@@ -362,6 +362,17 @@ func (s *Store) Sources() ([]string, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// HasText reports whether a chunk with exactly this text is stored,
+// under any model or source.
+func (s *Store) HasText(text string) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM chunks WHERE text = ? LIMIT 1`, text).Scan(&one)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ReembedStale recomputes the vectors of chunks stored under another
 // embedding model, so they can be found again. Text, source, tags and
 // dates are untouched. It works in batches, each committed on its own,
