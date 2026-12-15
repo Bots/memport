@@ -123,9 +123,16 @@ type row struct {
 	vector  []float32
 }
 
+// Search ranks chunks by cosine similarity to query. Normally only
+// chunks embedded by the current model are compared. With the hash
+// fallback (Ollama down, say), every chunk is compared: hashing is cheap,
+// so chunks saved under another model are hashed on the spot and a
+// memory never vanishes just because Ollama isn't running.
 func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, error) {
-	q := `SELECT id, text, source, tags, created, vector FROM chunks WHERE model = ?`
-	args := []any{s.embedder.Name()}
+	model := s.embedder.Name()
+	_, hashing := s.embedder.(*embeddings.HashEmbedder)
+	q := `SELECT id, text, source, tags, created, model, vector FROM chunks WHERE (model = ? OR ?)`
+	args := []any{model, hashing}
 	if sourceFilter != "" {
 		q += ` AND source = ?`
 		args = append(args, sourceFilter)
@@ -137,17 +144,36 @@ func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, erro
 	defer rows.Close()
 
 	var all []row
+	var rehash []int // rows saved under another model, hashed below
 	for rows.Next() {
 		var r row
+		var rowModel string
 		var vecBytes []byte
-		if err := rows.Scan(&r.id, &r.text, &r.source, &r.tags, &r.created, &vecBytes); err != nil {
+		if err := rows.Scan(&r.id, &r.text, &r.source, &r.tags, &r.created, &rowModel, &vecBytes); err != nil {
 			return nil, err
 		}
-		r.vector = decodeVector(vecBytes)
+		if rowModel == model {
+			r.vector = decodeVector(vecBytes)
+		} else {
+			rehash = append(rehash, len(all))
+		}
 		all = append(all, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(rehash) > 0 {
+		texts := make([]string, len(rehash))
+		for i, j := range rehash {
+			texts[i] = all[j].text
+		}
+		vecs, err := s.embedder.Embed(texts)
+		if err != nil {
+			return nil, fmt.Errorf("vectorstore: embed: %w", err)
+		}
+		for i, j := range rehash {
+			all[j].vector = vecs[i]
+		}
 	}
 	if len(all) == 0 {
 		return nil, nil
@@ -344,47 +370,57 @@ func (s *Store) ReembedStale(batch int) (int, error) {
 	if batch <= 0 {
 		batch = 32
 	}
-	model := s.embedder.Name()
 	done := 0
 	for {
-		rows, err := s.db.Query(`SELECT id, text FROM chunks WHERE model != ? ORDER BY id LIMIT ?`, model, batch)
-		if err != nil {
+		n, err := s.ReembedSomeStale(batch)
+		done += n
+		if err != nil || n == 0 {
 			return done, err
 		}
-		var ids []int64
-		var texts []string
-		for rows.Next() {
-			var id int64
-			var text string
-			if err := rows.Scan(&id, &text); err != nil {
-				rows.Close()
-				return done, err
-			}
-			ids = append(ids, id)
-			texts = append(texts, text)
-		}
-		rows.Close()
-		if len(ids) == 0 {
-			return done, nil
-		}
-		vecs, err := s.embedder.Embed(texts)
-		if err != nil {
-			return done, fmt.Errorf("vectorstore: embed: %w", err)
-		}
-		tx, err := s.db.Begin()
-		if err != nil {
-			return done, err
-		}
-		for i, id := range ids {
-			if _, err := tx.Exec(`UPDATE chunks SET model = ?, dim = ?, vector = ? WHERE id = ?`,
-				model, s.embedder.Dim(), encodeVector(vecs[i]), id); err != nil {
-				tx.Rollback()
-				return done, err
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return done, err
-		}
-		done += len(ids)
 	}
+}
+
+// ReembedSomeStale re-embeds at most n chunks stored under another
+// model, in one transaction, and reports how many it did (0: none left).
+func (s *Store) ReembedSomeStale(n int) (int, error) {
+	model := s.embedder.Name()
+	rows, err := s.db.Query(`SELECT id, text FROM chunks WHERE model != ? ORDER BY id LIMIT ?`, model, n)
+	if err != nil {
+		return 0, err
+	}
+	var ids []int64
+	var texts []string
+	for rows.Next() {
+		var id int64
+		var text string
+		if err := rows.Scan(&id, &text); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+		texts = append(texts, text)
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	vecs, err := s.embedder.Embed(texts)
+	if err != nil {
+		return 0, fmt.Errorf("vectorstore: embed: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	for i, id := range ids {
+		if _, err := tx.Exec(`UPDATE chunks SET model = ?, dim = ?, vector = ? WHERE id = ?`,
+			model, s.embedder.Dim(), encodeVector(vecs[i]), id); err != nil {
+			tx.Rollback()
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(ids), nil
 }

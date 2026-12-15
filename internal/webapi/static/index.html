@@ -225,8 +225,7 @@
       <div class="tab-panel" role="tabpanel" id="tab-hooks" aria-labelledby="t-hooks">
         <p><strong>Fully automatic.</strong> One command wires memport into your agent: every turn is captured, and relevant memory is recalled into context before each reply. No tool calls, nothing for you or the model to remember to do.</p>
 <pre class="snippet">memport hooks install claude-code   <span class="muted"># recall on prompt, capture on stop, archive before compaction</span>
-memport hooks install hermes        <span class="muted"># as a Hermes memory provider, then:</span>
-hermes config set memory.provider memport   <span class="muted"># and restart Hermes</span>
+memport hooks install hermes        <span class="muted"># plugin + sets Hermes's memory provider</span>
 
 <span class="muted"># any other agent with hooks: text on stdin, always exits 0</span>
 memport hook capture --source myagent:&lt;session&gt;   <span class="muted"># after each turn</span>

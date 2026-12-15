@@ -19,11 +19,14 @@ captured.
 ## Setup
 
 ```bash
-memport hooks install hermes          # writes this plugin to ~/.hermes/plugins/memport
-hermes config set memory.provider memport
+memport hooks install hermes          # writes this plugin to $HERMES_HOME/plugins/memport
 ```
 
-Restart Hermes afterwards (memory providers don't hot-reload).
+It also runs `hermes config set memory.provider memport` for you when
+`hermes` is on your PATH (otherwise run that yourself). Restart Hermes
+afterwards (memory providers don't hot-reload).
+`memport hooks uninstall hermes` removes the plugin and unsets the
+provider if it was memport.
 
 The plugin finds `memport` on PATH, or set `MEMPORT_BIN` to its absolute
 path. Memory lives in `~/.memport` (or `MEMPORT_HOME`) whichever Hermes

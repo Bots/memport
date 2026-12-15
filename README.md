@@ -78,8 +78,9 @@ memport hooks install hermes        # writes the Hermes memory-provider plugin
   `settings.json.memport-bak`); `memport hooks uninstall claude-code`
   takes them out again. `--dry-run` shows the result first.
 - **Hermes**: the plugin (source in `integrations/hermes/memport`)
-  does the same through Hermes's memory-provider hooks. Then run
-  `hermes config set memory.provider memport` and restart Hermes.
+  does the same through Hermes's memory-provider hooks. The install
+  also sets Hermes's `memory.provider` to memport (when `hermes` is on
+  your `PATH`; it follows `HERMES_HOME`), so just restart Hermes.
 - **Anything else** with lifecycle hooks: pipe text to the generic
   commands. Both read stdin and always exit 0, so a memory hiccup
   never breaks a turn.
@@ -146,6 +147,21 @@ get better recall:
 ```bash
 ollama pull nomic-embed-text
 ```
+
+Settings, all optional:
+
+- `MEMPORT_EMBED_MODEL`: another Ollama embedding model (default
+  `nomic-embed-text`). After switching, `memport reembed` updates the
+  memories saved under the old one.
+- `MEMPORT_OLLAMA_URL`: where Ollama runs, such as
+  `http://gpu-box:11434`. Without it memport uses Ollama's own
+  `OLLAMA_HOST`, then `http://localhost:11434`.
+
+`memport stats` names the embedder in use, and when it fell back it
+says why (Ollama not running, model not pulled). If Ollama is down for
+a while, nothing goes missing: recall falls back to word matching over
+every memory, and the ones saved meanwhile catch up to the real model
+by themselves once Ollama is back.
 
 Check `memport stats` to see which embedder is actually active
 (`ollama:nomic-embed-text` vs `hash-bow-fallback`).

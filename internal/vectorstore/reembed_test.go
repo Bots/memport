@@ -24,6 +24,12 @@ func (otherModel) Embed(texts []string) ([][]float32, error) {
 	return out, nil
 }
 
+// newModel stands in for a real model the store moved to: hash vectors
+// under its own name, so it isn't treated as the fallback.
+type newModel struct{ *embeddings.HashEmbedder }
+
+func (newModel) Name() string { return "new-model" }
+
 func TestReembedStale(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vectors.db")
 	old, err := Open(path, otherModel{})
@@ -42,7 +48,7 @@ func TestReembedStale(t *testing.T) {
 	}
 	old.Close()
 
-	s, err := Open(path, embeddings.NewHashEmbedder())
+	s, err := Open(path, newModel{embeddings.NewHashEmbedder()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,5 +79,34 @@ func TestReembedStale(t *testing.T) {
 	}
 	if n, _ := s.ReembedStale(0); n != 0 {
 		t.Fatalf("second run re-embedded %d", n)
+	}
+}
+
+// With the hash fallback (Ollama down), memories saved under a real
+// model are still found: they're hashed on the spot, not skipped.
+func TestFallbackSearchFindsOtherModelChunks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vectors.db")
+	old, err := Open(path, otherModel{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{"the staging cluster runs on three nodes in helsinki", "my editor is neovim with gopls"} {
+		if _, err := old.Add(x, "laptop", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s, err := Open(path, embeddings.NewHashEmbedder())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	hits, err := s.Search("which editor do I use, neovim?", 1, "")
+	if err != nil || len(hits) != 1 || !strings.Contains(hits[0].Text, "neovim") {
+		t.Fatalf("got %+v %v", hits, err)
+	}
+	if n, _ := s.StaleModelCount(); n != 2 {
+		t.Fatalf("search rewrote stored vectors: %d stale left", n)
 	}
 }

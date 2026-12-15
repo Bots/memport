@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	iofs "io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -371,18 +373,33 @@ func cmdHooks(args []string) {
 
 	case "hermes":
 		if target.Remote != "" {
-			fail(fmt.Errorf("for Hermes, install normally and set MEMPORT_REMOTE and MEMPORT_TOKEN_FILE in ~/.hermes/.env"))
+			fail(fmt.Errorf("for Hermes, install normally and set MEMPORT_REMOTE and MEMPORT_TOKEN_FILE in %s", filepath.Join(hermesHome(home), ".env")))
 		}
-		dir := filepath.Join(home, ".hermes", "plugins", "memport")
+		hh := hermesHome(home)
+		dir := filepath.Join(hh, "plugins", "memport")
+		hermesBin, _ := exec.LookPath("hermes")
 		if !install {
 			if *dryRun {
 				fmt.Printf("# would remove %s\n", dir)
+				if hermesBin != "" {
+					fmt.Println("# would unset memory.provider if it is memport")
+				}
 				return
 			}
 			if err := os.RemoveAll(dir); err != nil {
 				fail(err)
 			}
-			fmt.Printf("removed %s (also run: hermes config set memory.provider <another>)\n", dir)
+			fmt.Printf("removed %s\n", dir)
+			switch {
+			case hermesBin == "":
+				fmt.Println("also run: hermes config unset memory.provider")
+			case hermesConfig(hermesBin, hh, "get", "memory.provider") == "memport":
+				if _, err := hermesConfigErr(hermesBin, hh, "unset", "memory.provider"); err != nil {
+					fmt.Printf("couldn't reset Hermes's memory provider (%v); run: hermes config unset memory.provider\n", err)
+				} else {
+					fmt.Println("Hermes's memory provider is back to its default; restart Hermes")
+				}
+			}
 			return
 		}
 		files, _ := iofs.Glob(integrations.Hermes, "hermes/memport/*")
@@ -390,11 +407,14 @@ func cmdHooks(args []string) {
 			for _, f := range files {
 				fmt.Printf("# would write %s\n", filepath.Join(dir, filepath.Base(f)))
 			}
+			if hermesBin != "" {
+				fmt.Println("# would run: hermes config set memory.provider memport")
+			}
 			return
 		}
 		if _, err := os.Stat(dir); err == nil {
 			// outside plugins/, so Hermes doesn't load the old copy as a second plugin
-			backup := filepath.Join(home, ".hermes", "memport-plugin.bak-"+time.Now().Format("20060102-150405"))
+			backup := filepath.Join(hh, "memport-plugin.bak-"+time.Now().Format("20060102-150405"))
 			if err := os.Rename(dir, backup); err != nil {
 				fail(err)
 			}
@@ -413,7 +433,24 @@ func cmdHooks(args []string) {
 			}
 		}
 		fmt.Printf("Hermes plugin written to %s\n", dir)
-		fmt.Println("next: hermes config set memory.provider memport   (then restart Hermes)")
+		if hermesBin == "" {
+			fmt.Println("next: hermes config set memory.provider memport   (then restart Hermes)")
+			return
+		}
+		prev := hermesConfig(hermesBin, hh, "get", "memory.provider")
+		if prev == "memport" {
+			fmt.Println("Hermes already uses memport as its memory provider; restart Hermes to load the new plugin")
+			return
+		}
+		if _, err := hermesConfigErr(hermesBin, hh, "set", "memory.provider", "memport"); err != nil {
+			fmt.Printf("couldn't set Hermes's memory provider (%v)\nnext: hermes config set memory.provider memport   (then restart Hermes)\n", err)
+			return
+		}
+		if prev != "" {
+			fmt.Printf("Hermes's memory provider set to memport (was %s); restart Hermes\n", prev)
+		} else {
+			fmt.Println("Hermes's memory provider set to memport; restart Hermes")
+		}
 
 	default:
 		fail(fmt.Errorf("unknown agent %q (supported: claude-code, hermes; anything else: see `memport hook capture/recall`)", args[1]))
@@ -482,4 +519,37 @@ func cmdReembed(args []string) {
 		fail(fmt.Errorf("re-embedded %d of %d, then: %w (run again to continue)", n, before, err))
 	}
 	fmt.Printf("re-embedded %d memories with %s\n", n, mem.Embedder.Name())
+}
+
+// hermesHome is where Hermes keeps its config and plugins: $HERMES_HOME,
+// or ~/.hermes.
+func hermesHome(home string) string {
+	if h := os.Getenv("HERMES_HOME"); h != "" {
+		return h
+	}
+	return filepath.Join(home, ".hermes")
+}
+
+// hermesConfigErr runs `hermes config <args>` against the Hermes home hh
+// and returns its trimmed output. It gives up after a minute: the first
+// run in a new home can install Hermes's dependencies.
+func hermesConfigErr(bin, hh string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, append([]string{"config"}, args...)...)
+	cmd.Env = append(os.Environ(), "HERMES_HOME="+hh)
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("hermes config %s timed out", args[0])
+	}
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1]), nil
+}
+
+func hermesConfig(bin, hh string, args ...string) string {
+	v, _ := hermesConfigErr(bin, hh, args...)
+	return v
 }
