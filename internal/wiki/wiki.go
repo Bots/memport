@@ -10,6 +10,7 @@ package wiki
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -365,10 +366,7 @@ func (s *Store) ListUnreviewed() ([]UnreviewedPage, error) {
 		if !found || !hasTag(fm.Tags, "auto-filed") {
 			continue
 		}
-		age := 0
-		if created, perr := time.Parse("2006-01-02", fm.Fields["created"]); perr == nil {
-			age = int(time.Since(created).Hours() / 24)
-		}
+		age, _ := AgeDays(fm.Fields["created"], time.Now())
 		out = append(out, UnreviewedPage{
 			Category:   p.Category,
 			Slug:       p.Slug,
@@ -610,6 +608,7 @@ func (r SearchResult) TrustLabel() string {
 // them (or the only one, for a one-word query). Pages that match more
 // words rank higher; the line shown is the body line with the most words.
 func (s *Store) Search(term string) ([]SearchResult, error) {
+	now := time.Now()
 	termLower := strings.ToLower(strings.TrimSpace(term))
 	kws := searchKeywords(term)
 	need := 2
@@ -668,9 +667,7 @@ func (s *Store) Search(term string) ([]SearchResult, error) {
 				Unreviewed: hasTag(fm.Tags, "auto-filed"),
 				Confirmed:  hasTag(fm.Tags, "human-confirmed"),
 			}
-			if created, err := time.Parse("2006-01-02", fm.Fields["created"]); err == nil {
-				r.AgeDays = int(time.Since(created).Hours() / 24)
-			}
+			r.AgeDays, _ = AgeDays(fm.Fields["created"], now)
 			found = append(found, scored{r, score})
 		}
 	}
@@ -755,6 +752,19 @@ func bestWordLine(slug, body string, kws []string) (string, int) {
 		best = first
 	}
 	return best, score
+}
+
+// AgeDays is how many calendar days before now a page's "created" date
+// (YYYY-MM-DD, written in local time) is, counted in now's time zone. It
+// used to count hours since midnight UTC, which was a day off for part of
+// every day away from UTC.
+func AgeDays(created string, now time.Time) (int, bool) {
+	c, err := time.ParseInLocation("2006-01-02", created, now.Location())
+	if err != nil {
+		return 0, false
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	return int(math.Round(today.Sub(c).Hours() / 24)), true
 }
 
 type PageRef struct {

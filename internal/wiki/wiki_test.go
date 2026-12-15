@@ -3,6 +3,7 @@ package wiki
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWritePageMetaAndFrontmatterRoundtrip(t *testing.T) {
@@ -287,5 +288,31 @@ func TestSearchMatchesQueryWords(t *testing.T) {
 	}
 	if got := slugs("is it in the"); len(got) != 0 {
 		t.Errorf("stop words alone should find nothing: %q", got)
+	}
+}
+
+func TestAgeDaysCountsLocalCalendarDays(t *testing.T) {
+	for _, tc := range []struct {
+		zone    string
+		offset  int // hours east of UTC
+		hour    int
+		created string
+		want    int
+	}{
+		{"denver-evening", -7, 21, "2026-12-10", 3},
+		{"denver-morning", -7, 7, "2026-12-10", 3},
+		{"kiritimati-morning", 14, 6, "2026-12-10", 3},
+		{"utc-midnight", 0, 0, "2026-12-13", 0},
+		{"future", 0, 12, "2026-12-14", -1},
+	} {
+		loc := time.FixedZone(tc.zone, tc.offset*3600)
+		now := time.Date(2026, 12, 13, tc.hour, 30, 0, 0, loc)
+		got, ok := AgeDays(tc.created, now)
+		if !ok || got != tc.want {
+			t.Errorf("%s: AgeDays(%s) = %d, %v; want %d", tc.zone, tc.created, got, ok, tc.want)
+		}
+	}
+	if _, ok := AgeDays("not a date", time.Now()); ok {
+		t.Error("a bad date should not parse")
 	}
 }
