@@ -10,10 +10,11 @@ time, forever. `memport` is the opposite bet, the BYOM bet: your
 memory is yours, portable, and tied to no model or vendor. It lives
 in plain local files, not inside any one vendor's product, so any
 agent (any model, any provider) you point at the same directory
-picks up exactly where the last one left off.
+picks up what the last one learned.
 
-Written in Go: the whole tool ships as a single static binary (no
-cgo, `CGO_ENABLED=0` builds clean), which is a more honest match for
+Written in Go: the whole tool ships as three small static binaries
+(`memport`, `memport-mcp`, `memport-web`; no cgo, `CGO_ENABLED=0`
+builds clean), which is a more honest match for
 the portability pitch than a language needing a venv or an npm
 install to even run.
 
@@ -39,7 +40,8 @@ install to even run.
 
 Everything lives in `~/.memport` (set `MEMPORT_HOME` to move it). To
 include your own notes in recall, set `MEMPORT_WIKI_PATH` to a
-markdown folder, such as an Obsidian vault; memport only reads it.
+markdown folder, such as an Obsidian vault; memport reads it and only
+changes a page when you ask (`memport confirm`, `memport scrub`).
 
 ## What it actually is
 
@@ -102,11 +104,13 @@ stored. So:
 
 - **Secrets are scrubbed before anything is stored**, on every path
   (CLI, hooks, MCP, web): API keys (Anthropic, OpenAI, GitHub,
-  GitLab, AWS, Slack, Stripe, Google), JWTs, bearer tokens, private
-  keys, passwords in URLs, `password=`/`api_key: "..."` style
-  assignments, "my password is ..." and long random-looking strings.
+  GitLab, AWS, Slack, Stripe, Google, npm, Hugging Face, Twilio),
+  JWTs, bearer tokens, private keys, passwords in URLs,
+  `password=`/`api_key: "..."` style assignments, "my password is ..."
+  and "the api key is ..." in plain words, and long random-looking
+  strings.
   The context stays and the secret becomes `[REDACTED:<kind>]`.
-  Ordinary hex (git SHAs, UUIDs, digests) and placeholders like
+  Ordinary hex on its own (git SHAs, UUIDs, digests) and placeholders like
   `${TOKEN}` are left alone. It's pattern matching, so treat it as a
   safety net, not a guarantee.
 - **Clean up what was stored before scrubbing existed**: `memport
