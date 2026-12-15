@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -111,7 +113,10 @@ const hashDim = 512
 // nothing installed, and upgrades automatically once Ollama is
 // available. See the Documint RAG skill's note on the same pattern:
 // a deterministic fallback so search never hard-breaks.
-type HashEmbedder struct{}
+type HashEmbedder struct {
+	// Why says why Ollama wasn't used, when AutoSelect fell back.
+	Why string
+}
 
 func NewHashEmbedder() *HashEmbedder { return &HashEmbedder{} }
 
@@ -170,6 +175,42 @@ func tokenize(text string) []string {
 
 const DefaultOllamaModel = "nomic-embed-text"
 
+// OllamaURLFromEnv is the Ollama address from the environment:
+// MEMPORT_OLLAMA_URL, else Ollama's own OLLAMA_HOST (which may be a bare
+// "host", "host:port" or "0.0.0.0", a bind address meaning this
+// machine), else "" for the default http://localhost:11434.
+func OllamaURLFromEnv() string {
+	if u := strings.TrimSpace(os.Getenv("MEMPORT_OLLAMA_URL")); u != "" {
+		return u
+	}
+	return ollamaHostURL(os.Getenv("OLLAMA_HOST"))
+}
+
+func ollamaHostURL(h string) string {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return ""
+	}
+	scheme := "http://"
+	if i := strings.Index(h, "://"); i >= 0 {
+		scheme, h = h[:i+3], h[i+3:]
+	}
+	h = strings.TrimRight(h, "/")
+	host, port, err := net.SplitHostPort(h)
+	if err != nil {
+		host, port = strings.Trim(h, "[]"), "11434"
+	}
+	switch host {
+	case "", "0.0.0.0", "::":
+		host = "127.0.0.1"
+	}
+	return scheme + net.JoinHostPort(host, port)
+}
+
+// ModelFromEnv is the embedding model named by MEMPORT_EMBED_MODEL, or
+// "" for DefaultOllamaModel.
+func ModelFromEnv() string { return strings.TrimSpace(os.Getenv("MEMPORT_EMBED_MODEL")) }
+
 // AutoSelect tries Ollama first (real embeddings, no API key, just a
 // local HTTP call), falling back to the zero-dependency hash
 // embedder if Ollama isn't running or the model isn't pulled. It
@@ -178,8 +219,9 @@ func AutoSelect(ollamaURL, ollamaModel string) Embedder {
 	if ollamaModel == "" {
 		ollamaModel = DefaultOllamaModel
 	}
-	if e, err := NewOllamaEmbedder(ollamaURL, ollamaModel); err == nil {
+	e, err := NewOllamaEmbedder(ollamaURL, ollamaModel)
+	if err == nil {
 		return e
 	}
-	return NewHashEmbedder()
+	return &HashEmbedder{Why: err.Error()}
 }

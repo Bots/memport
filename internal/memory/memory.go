@@ -27,8 +27,8 @@ import (
 
 type Options struct {
 	Domain      string
-	OllamaURL   string              // defaults to http://localhost:11434
-	OllamaModel string              // defaults to embeddings.DefaultOllamaModel
+	OllamaURL   string              // defaults to $MEMPORT_OLLAMA_URL, $OLLAMA_HOST, then http://localhost:11434
+	OllamaModel string              // defaults to $MEMPORT_EMBED_MODEL, then embeddings.DefaultOllamaModel
 	Embedder    embeddings.Embedder // overrides Ollama auto-detect entirely (mainly for tests)
 
 	// WikiPath, if set, points the wiki tier at an existing directory
@@ -75,7 +75,14 @@ func Open(root string, opts Options) (*PortableMemory, error) {
 
 	embedder := opts.Embedder
 	if embedder == nil {
-		embedder = embeddings.AutoSelect(opts.OllamaURL, opts.OllamaModel)
+		url, model := opts.OllamaURL, opts.OllamaModel
+		if url == "" {
+			url = embeddings.OllamaURLFromEnv()
+		}
+		if model == "" {
+			model = embeddings.ModelFromEnv()
+		}
+		embedder = embeddings.AutoSelect(url, model)
 	}
 
 	vs, err := vectorstore.Open(filepath.Join(root, "vectors.db"), embedder)
@@ -136,6 +143,12 @@ func (m *PortableMemory) Remember(text, source string) (RememberResult, error) {
 	chunks := chunking.ChunkText(scrubbed.Text, 800, 100)
 	if _, err := m.Vector.AddMany(chunks, source, ""); err != nil {
 		return RememberResult{}, fmt.Errorf("memory: embed/store: %w", err)
+	}
+	// Catch up a few chunks saved under another model (say, while Ollama
+	// was down), so they rank properly again without a manual reembed.
+	// Never toward the hash fallback: that would throw away real vectors.
+	if _, hashing := m.Embedder.(*embeddings.HashEmbedder); !hashing {
+		m.Vector.ReembedSomeStale(16)
 	}
 	return RememberResult{Stored: true, VectorChunks: len(chunks), Redacted: scrubbed.Kinds}, nil
 }
@@ -246,7 +259,14 @@ func (m *PortableMemory) Recall(query string, topK int) (RecallResult, error) {
 	if err != nil {
 		return result, fmt.Errorf("memory: vector search: %w", err)
 	}
-	result.VectorHits = hits
+	// a score of 0 or less shares nothing with the query: not a match
+	kept := hits[:0]
+	for _, h := range hits {
+		if h.Score > 0 {
+			kept = append(kept, h)
+		}
+	}
+	result.VectorHits = kept
 	matches, err := m.Wiki.Search(query)
 	if err != nil {
 		return result, fmt.Errorf("memory: wiki search: %w", err)
@@ -264,6 +284,7 @@ type Stats struct {
 	VectorSources    []string `json:"vector_sources"`
 	WikiPages        int      `json:"wiki_pages"`
 	Embedder         string   `json:"embedder"`
+	EmbedderNote     string   `json:"embedder_note,omitempty"`
 	StaleModelChunks int      `json:"stale_model_chunks,omitempty"`
 	CapturePaused    bool     `json:"capture_paused"`
 }
@@ -285,8 +306,16 @@ func (m *PortableMemory) Stats() (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
+	if vecSources == nil {
+		vecSources = []string{}
+	}
+	note := ""
+	if h, ok := m.Embedder.(*embeddings.HashEmbedder); ok && h.Why != "" {
+		note = "matching shared words, not meaning, because Ollama couldn't be used: " + h.Why
+	}
 	return Stats{
 		Root:             m.Root,
+		EmbedderNote:     note,
 		VectorChunks:     vecCount,
 		VectorSources:    vecSources,
 		WikiPages:        len(pages),
