@@ -22,6 +22,7 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -30,15 +31,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Bots/memport/internal/accounts"
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/tenants"
+	"github.com/Bots/memport/internal/version"
 	"github.com/Bots/memport/internal/webapi"
 )
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "version") {
+		fmt.Println("memport-web " + version.String())
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "hash-password" {
 		hashPassword()
 		return
@@ -103,10 +110,27 @@ func main() {
 	if auth != nil {
 		mode = "password login"
 	}
+	ln := listen(*addr)
 	log.Printf("memport-web: serving %s on http://%s (%s)", mem.Root, *addr, mode)
-	if err := srv.ListenAndServe(); err != nil {
+	if err := srv.Serve(ln); err != nil {
 		log.Fatalf("memport-web: %v", err)
 	}
+}
+
+// listen binds addr before anything says "serving", and explains the
+// usual failure: another memport-web (or something else) has the port.
+func listen(addr string) net.Listener {
+	ln, err := net.Listen("tcp", addr)
+	if err == nil {
+		return ln
+	}
+	// EADDRINUSE on Unix; Windows says "Only one usage of each socket address"
+	if errors.Is(err, syscall.EADDRINUSE) || strings.Contains(err.Error(), "Only one usage of each socket address") {
+		log.Fatalf("memport-web: %s is already in use. If memport-web is already running, open http://%s; "+
+			"otherwise pick another address, e.g. --addr 127.0.0.1:7418", addr, addr)
+	}
+	log.Fatalf("memport-web: %v", err)
+	return nil
 }
 
 // authFromEnv turns on the login when MEMPORT_WEB_PASSWORD_HASH is
@@ -210,8 +234,9 @@ func serveHosted(addr, dataDir, baseURL string, quotaMB int64, trustProxy, secur
 		}
 	}()
 	// no memory contents, emails or tokens are ever logged
+	ln := listen(addr)
 	log.Printf("memport-web: hosted mode on http://%s for %s (quota %d MB per account)", addr, baseURL, quotaMB)
-	if err := newServer(addr, h).ListenAndServe(); err != nil {
+	if err := newServer(addr, h).Serve(ln); err != nil {
 		log.Fatalf("memport-web: %v", err)
 	}
 }

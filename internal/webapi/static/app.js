@@ -289,6 +289,18 @@ async function renderRecall(params) {
     try {
       const r = await postJSON("/api/recall", { q, k: 10 });
       out.innerHTML = renderRecallResult(r, q);
+      out.querySelectorAll("[data-forget]").forEach((btn) => btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          await sendJSON("DELETE", "/api/memories/" + btn.dataset.forget);
+          btn.closest("li").remove();
+          refreshShell();
+        } catch (e) {
+          btn.disabled = false;
+          btn.title = e.message;
+          btn.textContent = "retry forget";
+        }
+      }));
     } catch (e) {
       out.innerHTML = errorBox(e);
     }
@@ -306,7 +318,15 @@ async function renderRecall(params) {
 }
 
 function renderRecallResult(r, q) {
-  const hits = (r.VectorHits || []).map((h) => `<li><span class="score mono">${h.Score.toFixed(2)}</span><span>${escapeHtml(h.Text)}</span></li>`).join("");
+  const hits = (r.VectorHits || []).map((h) => `
+    <li data-hit="${h.ID}"><span class="score mono">${h.Score.toFixed(2)}</span>
+      <div class="hit-body"><span>${escapeHtml(h.Text)}</span>
+        <div class="mem-meta mono">
+          <span title="${escapeHtml(h.Created)}">${escapeHtml(relTime(Date.parse(h.Created) / 1000))}</span>
+          <a href="#/captured?${new URLSearchParams({ source: h.Source })}" title="Show everything from this source">${escapeHtml(h.Source)}</a>
+          <span class="muted">#${h.ID}</span>
+          <button type="button" class="link-btn" data-forget="${h.ID}">forget</button>
+        </div></div></li>`).join("");
   const trust = (w) => w.Confirmed ? '<span class="chip mono">confirmed</span>'
     : w.Unreviewed ? `<span class="chip mono" title="filed automatically; nobody has reviewed it">unreviewed${w.AgeDays ? ", " + w.AgeDays + "d" : ""}</span>` : "";
   const wiki = (r.WikiMatches || []).map((w) => `<li><a href="${wikiHref(w.Category, w.Slug)}" class="mono">${escapeHtml(w.Category)}/${escapeHtml(w.Slug)}</a> ${trust(w)} <span class="muted">${escapeHtml(w.Line)}</span></li>`).join("");

@@ -225,6 +225,7 @@ ul.plain li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
 ul.plain li:last-child { border-bottom: 0; }
 .hits li { display: flex; gap: 0.75rem; align-items: baseline; }
 .score { color: var(--text-faint); font-size: 0.78rem; flex: none; }
+.hit-body { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
 
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1.25rem; margin: 0; }
 dl.kv dt { color: var(--text-dim); font-size: 0.82rem; }

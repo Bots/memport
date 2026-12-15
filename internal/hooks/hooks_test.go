@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Bots/memport/internal/embeddings"
 	"github.com/Bots/memport/internal/memory"
@@ -186,5 +187,19 @@ func TestUpdateClaudeSettings(t *testing.T) {
 	empty, _ := UpdateClaudeSettings(fresh, "/usr/bin/memport", Target{}, false)
 	if strings.TrimSpace(string(empty)) != "{}" {
 		t.Errorf("uninstall from fresh = %q", empty)
+	}
+}
+
+func TestKeepEndsKeepsQuestionAndConclusion(t *testing.T) {
+	text := "User: why is staging slow?\n\nAssistant: " + strings.Repeat("investigating é ", 600) + "Conclusion: the cache was off."
+	got := keepEnds(text, MaxCaptureChars)
+	if len(got) > MaxCaptureChars || !utf8.ValidString(got) {
+		t.Fatalf("len %d, valid %v", len(got), utf8.ValidString(got))
+	}
+	if !strings.HasPrefix(got, "User: why is staging slow?") || !strings.HasSuffix(got, "Conclusion: the cache was off.") || !strings.Contains(got, "[…]") {
+		t.Fatalf("ends lost: %q … %q", got[:40], got[len(got)-40:])
+	}
+	if keepEnds("short", 100) != "short" {
+		t.Fatal("short text changed")
 	}
 }

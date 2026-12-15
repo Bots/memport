@@ -15,7 +15,7 @@ for t in $targets; do
   mkdir -p "$stage"
   ext=""; [ "$os" = windows ] && ext=".exe"
   for cmd in memport memport-mcp memport-web; do
-    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$stage/$cmd$ext" "./cmd/$cmd"
+    CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X github.com/Bots/memport/internal/version.Version=$version" -o "$stage/$cmd$ext" "./cmd/$cmd"
   done
   cp LICENSE README.md "$stage/"
   if [ "$os" = windows ]; then

@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/Bots/memport/internal/memory"
+	"github.com/Bots/memport/internal/version"
 )
 
 func defaultRoot() string {
@@ -157,6 +158,9 @@ func main() {
 	case "-h", "--help", "help":
 		printUsage()
 
+	case "--version", "version":
+		fmt.Println("memport " + version.String())
+
 	default:
 		fmt.Fprintf(os.Stderr, "memport: unknown command %q\n\n", cmd)
 		printUsage()
@@ -178,6 +182,7 @@ usage:
   memport review [--root PATH]
   memport confirm <category>/<slug> [--root PATH]
   memport stats [--root PATH]
+  memport --version
   memport export <path> [--root PATH]
 
 automatic memory (agents call these; you run install once):

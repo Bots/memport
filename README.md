@@ -307,8 +307,10 @@ Add it to any MCP client's config, for example:
 }
 ```
 
-Exposes three tools: `memport_remember`, `memport_recall`,
-`memport_stats`. Point every
+Exposes four tools: `memport_remember`, `memport_recall` (each
+result shows its `#id`, date and source), `memport_forget` (by id,
+for when you ask an agent to forget something) and `memport_stats`.
+Point every
 agent's MCP config at the same `MEMPORT_HOME` and they share one
 memory.
 

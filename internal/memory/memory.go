@@ -140,7 +140,22 @@ func (m *PortableMemory) Remember(text, source string) (RememberResult, error) {
 	}
 	// Scrub first, so a secret never reaches storage.
 	scrubbed := redact.Text(text)
-	chunks := chunking.ChunkText(scrubbed.Text, 800, 100)
+	all := chunking.ChunkText(scrubbed.Text, 800, 100)
+	// The same text saved again (a retried hook, an agent repeating
+	// itself) would only crowd recall with copies: keep the first.
+	var chunks []string
+	for _, c := range all {
+		dup, err := m.Vector.HasText(c)
+		if err != nil {
+			return RememberResult{}, fmt.Errorf("memory: check duplicate: %w", err)
+		}
+		if !dup {
+			chunks = append(chunks, c)
+		}
+	}
+	if len(chunks) == 0 {
+		return RememberResult{Stored: false, Reason: "already stored", Redacted: scrubbed.Kinds}, nil
+	}
 	if _, err := m.Vector.AddMany(chunks, source, ""); err != nil {
 		return RememberResult{}, fmt.Errorf("memory: embed/store: %w", err)
 	}
@@ -218,11 +233,10 @@ func (r RecallResult) AsText() string {
 		var b strings.Builder
 		b.WriteString("Related memories:\n")
 		for _, h := range r.VectorHits {
-			text := h.Text
-			if len(text) > 200 {
-				text = text[:200]
-			}
-			fmt.Fprintf(&b, "- (%.2f) %s\n", h.Score, text)
+			// whole memory (a chunk is at most 800 chars) on one line, with
+			// what's needed to judge it and to forget it: id, date, source
+			text := strings.Join(strings.Fields(h.Text), " ")
+			fmt.Fprintf(&b, "- #%d (%.2f, %s, %s) %s\n", h.ID, h.Score, h.Created.Format("2006-01-02"), h.Source, text)
 		}
 		parts = append(parts, strings.TrimRight(b.String(), "\n"))
 	}
@@ -231,10 +245,7 @@ func (r RecallResult) AsText() string {
 		var b strings.Builder
 		b.WriteString("Wiki pages:\n")
 		for _, w := range r.WikiMatches {
-			line := w.Line
-			if len(line) > 150 {
-				line = line[:150]
-			}
+			line := cutRunes(w.Line, 200)
 			if label := w.TrustLabel(); label != "" {
 				fmt.Fprintf(&b, "- [%s/%s] (%s) %s\n", w.Category, w.Slug, label, line)
 			} else {
@@ -255,16 +266,21 @@ func (m *PortableMemory) Recall(query string, topK int) (RecallResult, error) {
 		topK = 5
 	}
 	result := RecallResult{Query: query}
-	hits, err := m.Vector.Search(query, topK, "")
+	// ask for extra, so copies stored by older versions can be dropped
+	// and still leave topK results
+	hits, err := m.Vector.Search(query, topK*2, "")
 	if err != nil {
 		return result, fmt.Errorf("memory: vector search: %w", err)
 	}
-	// a score of 0 or less shares nothing with the query: not a match
 	kept := hits[:0]
+	seen := map[string]bool{}
 	for _, h := range hits {
-		if h.Score > 0 {
-			kept = append(kept, h)
+		// a score of 0 or less shares nothing with the query: not a match
+		if h.Score <= 0 || seen[h.Text] || len(kept) == topK {
+			continue
 		}
+		seen[h.Text] = true
+		kept = append(kept, h)
 	}
 	result.VectorHits = kept
 	matches, err := m.Wiki.Search(query)
@@ -361,4 +377,14 @@ func (m *PortableMemory) Confirm(category, slug string) error {
 	}
 	newTags = append(newTags, "human-confirmed")
 	return m.Wiki.UpdateFrontmatter(category, slug, map[string]string{"confidence": "high"}, newTags)
+}
+
+// cutRunes shortens s to at most n characters, never splitting one,
+// and marks the cut with "…".
+func cutRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }

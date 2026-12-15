@@ -67,7 +67,7 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 		return CaptureResult{Skipped: "trivial"}, nil
 	}
 	if len(text) > MaxCaptureChars {
-		text = truncate(text, MaxCaptureChars)
+		text = keepEnds(text, MaxCaptureChars)
 	}
 	res, err := mem.Remember(text, source)
 	if err != nil {
@@ -121,6 +121,25 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 	}
 	return "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n" +
 		strings.Join(lines, "\n"), nil
+}
+
+// keepEnds shortens s to about n bytes by cutting from the middle: the
+// start of a turn holds the question, the end the answer's conclusion.
+func keepEnds(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	const gap = "\n[…]\n"
+	head := n * 2 / 5
+	tail := n - head - len(gap)
+	for head > 0 && (s[head]&0xC0) == 0x80 {
+		head--
+	}
+	start := len(s) - tail
+	for start < len(s) && (s[start]&0xC0) == 0x80 {
+		start++
+	}
+	return s[:head] + gap + s[start:]
 }
 
 func truncate(s string, n int) string {
