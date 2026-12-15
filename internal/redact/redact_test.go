@@ -25,6 +25,11 @@ func TestRedactsSecrets(t *testing.T) {
 		{"entropy with dashes", "key Xk9vQ2mZ7pL4wR8tY1nB6cF3-hJ5dG0sAq here", "high-entropy-string", "here"},
 		{"aws secret", "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYq8Zr2mN4kd", "assigned-secret", "aws_secret_access_key="},
 		{"numeric password", "db password: 84629173", "assigned-secret", "password: "},
+		{"npm", "npm token npm_Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78 here", "npm-token", "here"},
+		{"huggingface", "hf token hf_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "huggingface-token", "hf token"},
+		{"twilio", "twilio " + "SK" + strings.Repeat("0a1b", 8) + " ok", "twilio-key", "ok"},
+		{"uuid api key", "heroku api key 3f1c2a9e-8b7d-4c6e-a5f4-0e9d8c7b6a51 rotate it", "stated-secret", "rotate it"},
+		{"stated token", "the deploy token is a1b2c3d4e5f6a7b8c9d0e1f2 now", "stated-secret", "the deploy token is "},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -71,6 +76,10 @@ func TestLeavesOrdinaryTextAlone(t *testing.T) {
 		"max_tokens = 4096",
 		`"auth_token_required": true`,
 		"session_key: none",
+		"the token budget for this run is about 120000",
+		"plan the secret santa-gift-exchange-2026-plan doc",
+		"the access token expiry is 3600 seconds",
+		"api key rotation-policy-documentation-page is out of date",
 	} {
 		if r := Text(in); r.Changed() {
 			t.Errorf("redacted ordinary text %q -> %q (%v)", in, r.Text, r.Kinds)

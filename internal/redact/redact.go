@@ -48,6 +48,9 @@ var rules = []rule{
 	{"slack-token", regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`), 0},
 	{"stripe-key", regexp.MustCompile(`\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}`), 0},
 	{"google-api-key", regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`), 0},
+	{"npm-token", regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}\b`), 0},
+	{"huggingface-token", regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}\b`), 0},
+	{"twilio-key", regexp.MustCompile(`\bSK[0-9a-f]{32}\b`), 0},
 	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`), 0},
 	{"bearer-token", regexp.MustCompile(`(?i)(\bbearer\s+)[A-Za-z0-9\-._~+/]{16,}=*`), 1},
 	{"url-credentials", regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@]+:)[^\s@/]+@`), 1},
@@ -61,6 +64,11 @@ var rules = []rule{
 	{"assigned-secret", regexp.MustCompile(
 		`(?i)(\b[A-Za-z0-9_.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|apikey|access[_\-]?key|private[_\-]?key|client[_\-]?secret|auth[_\-]?token|session[_\-]?key)[A-Za-z0-9_.\-]*["']?\s*[:=]\s*)` +
 			`("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s"',;]{6,})`), 1},
+	// plain-English "the api key is 3f1c2a9e-8b7d-..." / "deploy token Ab12...": a
+	// key word, then a long value that is mostly digits or capitals (so
+	// "secret santa-gift-exchange" stays). Catches keys that are UUIDs or
+	// lowercase hex, which the entropy check leaves alone.
+	{"stated-secret", regexp.MustCompile(`(?i)(\b(?:api[ _\-]?key|access[ _\-]?key|secret[ _\-]?key|auth[ _\-]?token|access[ _\-]?token|token|secret)\s+(?:is\s+|was\s+)?:?\s*)([A-Za-z0-9][A-Za-z0-9_\-]{19,})`), 1},
 	// plain-English "my password is hunter22"
 	{"stated-password", regexp.MustCompile(`(?i)(\b(?:password|passcode|passphrase|pin code)\s+(?:is|was)\s*:?\s+)\S{4,}`), 1},
 }
@@ -76,6 +84,9 @@ func Text(s string) Result {
 				return m // already handled by an earlier, more specific rule
 			}
 			if r.kind == "assigned-secret" && (looksLikePlaceholder(m) || notASecretValue(r.re.FindStringSubmatch(m))) {
+				return m
+			}
+			if r.kind == "stated-secret" && (looksLikePlaceholder(m) || !mostlyDigitsOrCaps(r.re.FindStringSubmatch(m)[2])) {
 				return m
 			}
 			found[r.kind] = true
@@ -130,6 +141,27 @@ func notASecretValue(sub []string) bool {
 		return true
 	}
 	return numericValue.MatchString(sub[2]) || countKey.MatchString(key)
+}
+
+// mostlyDigitsOrCaps: a quarter or more of v's letters and digits are
+// digits or capitals, and it has at least three digits. Keys and IDs
+// pass; hyphenated words ("santa-gift-exchange-2026-plan") don't.
+func mostlyDigitsOrCaps(v string) bool {
+	n, dc, d := 0, 0, 0
+	for _, r := range v {
+		switch {
+		case r >= '0' && r <= '9':
+			n++
+			dc++
+			d++
+		case r >= 'A' && r <= 'Z':
+			n++
+			dc++
+		case r >= 'a' && r <= 'z':
+			n++
+		}
+	}
+	return n > 0 && d >= 3 && dc*4 >= n
 }
 
 // looksLikePlaceholder skips docs-style values such as
