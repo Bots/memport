@@ -90,8 +90,14 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 		return "", err
 	}
 	var lines []string
+	top := float32(0)
+	if len(res.VectorHits) > 0 {
+		top = res.VectorHits[0].Score
+	}
 	for _, h := range res.VectorHits {
-		if h.Score < minScore {
+		// unasked context must stand out from the store's typical match,
+		// not just clear a score that means different things per model
+		if !h.Relevant(top, minScore) {
 			continue
 		}
 		text := strings.Join(strings.Fields(h.Text), " ")

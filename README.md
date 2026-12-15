@@ -157,6 +157,15 @@ Settings, all optional:
   `http://gpu-box:11434`. Without it memport uses Ollama's own
   `OLLAMA_HOST`, then `http://localhost:11434`.
 
+**How recall ranks.** With Ollama, by meaning (cosine similarity).
+With the fallback, by keywords (BM25: rare words count, common ones
+don't, "deploys" matches "deploy"). The automatic recall hook only
+injects a memory that stands out from the store's typical match for
+that prompt, so an unrelated prompt gets nothing instead of the five
+nearest memories. `internal/memory/testdata/recall_eval.json` holds 58
+questions over 345 memories; measure a ranking change with
+`MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v`.
+
 `memport stats` names the embedder in use, and when it fell back it
 says why (Ollama not running, model not pulled). If Ollama is down for
 a while, nothing goes missing: recall falls back to word matching over
