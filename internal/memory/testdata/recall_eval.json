@@ -1,0 +1,420 @@
+{
+  "memories": [
+    {
+      "key": "staging-old",
+      "days_ago": 90,
+      "text": "Staging runs on three nodes in Helsinki behind Caddy."
+    },
+    {
+      "key": "staging-new",
+      "days_ago": 5,
+      "text": "We moved staging to Falkenstein last week; it now runs on two bigger nodes."
+    },
+    {
+      "key": "billing-db",
+      "text": "The billing service uses Postgres 16 because we need row-level security for tenants."
+    },
+    {
+      "key": "clickhouse",
+      "text": "Analytics events go to ClickHouse, not Postgres; queries over 30 days were too slow otherwise."
+    },
+    {
+      "key": "e1047",
+      "text": "Error E1047 from the payment gateway means the card issuer timed out; retry after 30 seconds, never immediately."
+    },
+    {
+      "key": "e1052",
+      "text": "Error E1052 from the payment gateway means a duplicate idempotency key; don't retry, look up the first charge."
+    },
+    {
+      "key": "api-v2",
+      "text": "The mobile app talks to api.v2 only; the v1 endpoints are kept for the old web dashboard until March."
+    },
+    {
+      "key": "deploy-days",
+      "text": "Deploys go out Tuesdays and Thursdays after 14:00; no deploys on Fridays."
+    },
+    {
+      "key": "hotfix",
+      "text": "Hotfixes can ship any day but need two approvals in the release channel."
+    },
+    {
+      "key": "editor",
+      "text": "My editor is neovim with gopls; I use the tokyonight theme."
+    },
+    {
+      "key": "indent",
+      "text": "I prefer tabs over spaces in Go (gofmt decides anyway) and two spaces in YAML."
+    },
+    {
+      "key": "logging",
+      "text": "Logging uses zerolog with JSON output; never log request bodies because they can hold card data."
+    },
+    {
+      "key": "search-rust",
+      "text": "The search service is written in Rust and uses tantivy for the index."
+    },
+    {
+      "key": "inc4471",
+      "text": "INC-4471: the outage on 3 November was caused by an expired TLS certificate on the internal load balancer."
+    },
+    {
+      "key": "cert-alert",
+      "text": "After INC-4471 we added a certificate-expiry alert that fires 21 days before expiry."
+    },
+    {
+      "key": "redis",
+      "text": "Redis is only a cache here; anything that must survive a restart goes to Postgres."
+    },
+    {
+      "key": "flags",
+      "text": "Feature flags live in Unleash; flag names start with the team prefix, for example pay_ or growth_."
+    },
+    {
+      "key": "lantern",
+      "text": "The design system is called Lantern; its components live in packages/lantern."
+    },
+    {
+      "key": "maya",
+      "text": "Maya owns the iOS app; ask her before changing push notification payloads."
+    },
+    {
+      "key": "tomasz",
+      "text": "Tomasz runs on-call scheduling; swap shifts with him at least a week ahead."
+    },
+    {
+      "key": "wifi",
+      "text": "The office wifi is Harbour-5G; guests use Harbour-Guest."
+    },
+    {
+      "key": "itest",
+      "text": "Integration tests need Docker running; run them with make itest, unit tests with make test."
+    },
+    {
+      "key": "flaky-e2e",
+      "text": "The flaky checkout e2e test fails when the clock crosses midnight UTC; skip reruns, fix the date mocking."
+    },
+    {
+      "key": "ci",
+      "text": "Our CI runs on GitHub Actions with self-hosted runners in the basement rack."
+    },
+    {
+      "key": "backups",
+      "text": "Backups of the main database run nightly at 02:00 UTC and are kept for 35 days."
+    },
+    {
+      "key": "restore",
+      "text": "Restoring a backup to staging takes about 40 minutes for the full dataset."
+    },
+    {
+      "key": "uploads",
+      "text": "The S3 bucket for user uploads is acme-uploads-prod in eu-central-1; uploads expire after 90 days unless attached to an order."
+    },
+    {
+      "key": "thumbs",
+      "text": "Image thumbnails are made by a Lambda with sharp; it times out on PNGs over 40 MB."
+    },
+    {
+      "key": "zendesk",
+      "text": "Customer support uses Zendesk; tickets tagged billing-escalation page the payments on-call."
+    },
+    {
+      "key": "pricing-ab",
+      "text": "The pricing page A/B test ended: annual-first layout won with 12% more annual signups."
+    },
+    {
+      "key": "no-k8s",
+      "text": "We dropped Kubernetes for the internal tools; they run as plain systemd services on one VM."
+    },
+    {
+      "key": "no-graphql",
+      "text": "GraphQL was removed from the public API in favour of REST with OpenAPI specs."
+    },
+    {
+      "key": "oapi",
+      "text": "The OpenAPI spec is generated from Go structs with oapi-codegen, never edited by hand."
+    },
+    {
+      "key": "ratelimit",
+      "text": "Rate limits for the public API: 100 requests per minute per token, 1000 for enterprise plans."
+    },
+    {
+      "key": "webhooks",
+      "text": "Webhooks are signed with HMAC-SHA256 in the X-Signature header; the signing secret rotates yearly."
+    },
+    {
+      "key": "peanuts",
+      "text": "I'm allergic to peanuts; keep that in mind for team lunch orders."
+    },
+    {
+      "key": "pickup",
+      "text": "My daughter's school pickup is at 15:30 on Wednesdays, so I keep that hour free."
+    },
+    {
+      "key": "planning",
+      "text": "Quarterly planning is in the second week of January, April, July and October."
+    },
+    {
+      "key": "warehouse",
+      "text": "The data warehouse refresh finishes around 06:00 UTC; dashboards before that show yesterday."
+    },
+    {
+      "key": "crowdin",
+      "text": "Translations are managed in Crowdin; new strings need a context comment or translators skip them."
+    },
+    {
+      "key": "node",
+      "text": "Node services are on Node 22; the legacy admin panel is stuck on Node 16 until the rewrite."
+    },
+    {
+      "key": "sveltekit",
+      "text": "The admin panel rewrite uses SvelteKit; the old one is AngularJS."
+    },
+    {
+      "key": "pw-reset",
+      "text": "Password resets are rate limited to 5 per hour per email to stop enumeration."
+    },
+    {
+      "key": "sentry",
+      "text": "Sentry alerts for the checkout service go to the #pay-alerts channel."
+    },
+    {
+      "key": "loadtest",
+      "text": "The load test target is 2,000 checkouts per minute with p95 under 400 ms."
+    }
+  ],
+  "queries": [
+    {
+      "q": "where is staging hosted now",
+      "want": "staging-new"
+    },
+    {
+      "q": "which database does billing use",
+      "want": "billing-db"
+    },
+    {
+      "q": "why did we choose clickhouse",
+      "want": "clickhouse"
+    },
+    {
+      "q": "what does E1047 mean",
+      "want": "e1047"
+    },
+    {
+      "q": "payment gateway duplicate idempotency error",
+      "want": "e1052"
+    },
+    {
+      "q": "E1052",
+      "want": "e1052"
+    },
+    {
+      "q": "can I deploy on friday",
+      "want": "deploy-days"
+    },
+    {
+      "q": "how do hotfixes get released",
+      "want": "hotfix"
+    },
+    {
+      "q": "what editor do I use",
+      "want": "editor"
+    },
+    {
+      "q": "what colour theme do I like",
+      "want": "editor"
+    },
+    {
+      "q": "indentation preferences for yaml",
+      "want": "indent"
+    },
+    {
+      "q": "which logging library do we use",
+      "want": "logging"
+    },
+    {
+      "q": "is it ok to log the request body",
+      "want": "logging"
+    },
+    {
+      "q": "what caused the november outage",
+      "want": "inc4471"
+    },
+    {
+      "q": "INC-4471",
+      "want": "inc4471"
+    },
+    {
+      "q": "how do we catch certificates about to expire",
+      "want": "cert-alert"
+    },
+    {
+      "q": "can I keep sessions in redis permanently",
+      "want": "redis"
+    },
+    {
+      "q": "how should I name a feature flag",
+      "want": "flags"
+    },
+    {
+      "q": "where are the design system components",
+      "want": "lantern"
+    },
+    {
+      "q": "who should I ask about push notifications",
+      "want": "maya"
+    },
+    {
+      "q": "how do I swap my on-call shift",
+      "want": "tomasz"
+    },
+    {
+      "q": "what network should visitors join",
+      "want": "wifi"
+    },
+    {
+      "q": "how to run integration tests",
+      "want": "itest"
+    },
+    {
+      "q": "why does the checkout e2e test fail randomly",
+      "want": "flaky-e2e"
+    },
+    {
+      "q": "where do our CI builds run",
+      "want": "ci"
+    },
+    {
+      "q": "how long are database backups kept",
+      "want": "backups"
+    },
+    {
+      "q": "how long does a restore take",
+      "want": "restore"
+    },
+    {
+      "q": "which bucket stores user uploads",
+      "want": "uploads"
+    },
+    {
+      "q": "thumbnail generation times out on big images",
+      "want": "thumbs"
+    },
+    {
+      "q": "how do billing tickets reach on-call",
+      "want": "zendesk"
+    },
+    {
+      "q": "which pricing page layout won",
+      "want": "pricing-ab"
+    },
+    {
+      "q": "do internal tools run on kubernetes",
+      "want": "no-k8s"
+    },
+    {
+      "q": "do we still have a graphql api",
+      "want": "no-graphql"
+    },
+    {
+      "q": "can I edit the openapi spec directly",
+      "want": "oapi"
+    },
+    {
+      "q": "what is the API rate limit for enterprise customers",
+      "want": "ratelimit"
+    },
+    {
+      "q": "how are webhooks signed",
+      "want": "webhooks"
+    },
+    {
+      "q": "any food allergies for lunch orders",
+      "want": "peanuts"
+    },
+    {
+      "q": "when is school pickup",
+      "want": "pickup"
+    },
+    {
+      "q": "when is quarterly planning",
+      "want": "planning"
+    },
+    {
+      "q": "why are the dashboards showing old numbers in the morning",
+      "want": "warehouse"
+    },
+    {
+      "q": "translators are skipping my new strings",
+      "want": "crowdin"
+    },
+    {
+      "q": "which node version does the admin panel use",
+      "want": "node"
+    },
+    {
+      "q": "what framework is the new admin panel",
+      "want": "sveltekit"
+    },
+    {
+      "q": "how many password resets per hour",
+      "want": "pw-reset"
+    },
+    {
+      "q": "where do checkout sentry alerts go",
+      "want": "sentry"
+    },
+    {
+      "q": "what's the p95 target for the load test",
+      "want": "loadtest"
+    },
+    {
+      "q": "sharp lambda",
+      "want": "thumbs"
+    },
+    {
+      "q": "acme-uploads-prod",
+      "want": "uploads"
+    },
+    {
+      "q": "tantivy",
+      "want": "search-rust"
+    },
+    {
+      "q": "what language is the search service in",
+      "want": "search-rust"
+    },
+    {
+      "q": "what is the capital of peru",
+      "want": ""
+    },
+    {
+      "q": "recipe for banana bread",
+      "want": ""
+    },
+    {
+      "q": "how do I configure kafka consumer groups",
+      "want": ""
+    },
+    {
+      "q": "who won the world cup in 2010",
+      "want": ""
+    },
+    {
+      "q": "how do I center a div in css",
+      "want": ""
+    },
+    {
+      "q": "what's a good name for a cat",
+      "want": ""
+    },
+    {
+      "q": "explain the difference between tcp and udp",
+      "want": ""
+    },
+    {
+      "q": "how tall is mount everest",
+      "want": ""
+    }
+  ]
+}
