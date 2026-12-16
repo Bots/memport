@@ -139,6 +139,21 @@ func (r *Remote) Forget(id int64) (bool, error) {
 	return err == nil, err
 }
 
+// Import sends one batch of memories (at most memory.MaxImportBatch),
+// keeping their source and date. The server skips text it has already.
+func (r *Remote) Import(mems []memory.ExportMemory) (memory.ImportResult, error) {
+	for i := range mems {
+		mems[i].Text = redact.Text(mems[i].Text).Text
+	}
+	var out memory.ImportResult
+	err := r.post("/api/import", map[string]any{"memories": mems}, &out)
+	return out, err
+}
+
+// SetTimeout changes the per-request timeout (8s by default, sized for
+// hooks that must not hold up an agent).
+func (r *Remote) SetTimeout(d time.Duration) { r.http.Timeout = d }
+
 // Stats reports the server's counts for this account.
 func (r *Remote) Stats() (memory.Stats, error) {
 	var out memory.Stats

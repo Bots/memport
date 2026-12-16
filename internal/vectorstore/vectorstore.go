@@ -96,6 +96,41 @@ func (s *Store) Add(text, source, tags string) (int64, error) {
 	return ids[0], nil
 }
 
+// Dated is a memory carried over from another store, keeping its source
+// and the time it was first saved.
+type Dated struct {
+	Text, Source string
+	Created      float64 // unix seconds
+}
+
+// AddDated stores memories with their original source and date.
+func (s *Store) AddDated(items []Dated) ([]int64, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	texts := make([]string, len(items))
+	for i, it := range items {
+		texts[i] = it.Text
+	}
+	vecs, err := s.embedder.Embed(texts)
+	if err != nil {
+		return nil, fmt.Errorf("vectorstore: embed: %w", err)
+	}
+	ids := make([]int64, 0, len(items))
+	for i, it := range items {
+		res, err := s.db.Exec(
+			`INSERT INTO chunks (text, source, tags, created, model, dim, vector) VALUES (?, ?, '', ?, ?, ?, ?)`,
+			it.Text, it.Source, it.Created, s.embedder.Name(), s.embedder.Dim(), encodeVector(vecs[i]),
+		)
+		if err != nil {
+			return nil, err
+		}
+		id, _ := res.LastInsertId()
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
 func (s *Store) AddMany(texts []string, source, tags string) ([]int64, error) {
 	if len(texts) == 0 {
 		return nil, nil

@@ -1,5 +1,15 @@
 package memory
 
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Bots/memport/internal/redact"
+	"github.com/Bots/memport/internal/vectorstore"
+)
+
 // ExportMemory is one stored memory in an export bundle. Created is
 // unix seconds (float) so the JSON stays readable by anything, not
 // just Go's time format.
@@ -46,4 +56,67 @@ func (m *PortableMemory) Export() (ExportBundle, error) {
 		return ExportBundle{}, err
 	}
 	return ExportBundle{Memories: mems, WikiPageCount: len(pages), Root: m.Root}, nil
+}
+
+// ImportResult says what Import did.
+type ImportResult struct {
+	Added    int      `json:"added"`
+	Skipped  int      `json:"skipped"` // already stored here, or empty
+	Redacted []string `json:"redacted,omitempty"`
+}
+
+// MaxImportBatch caps how many memories one Import call takes.
+const MaxImportBatch = 200
+
+// Import adds the memories of an export bundle (another machine's, say)
+// with their original source and date. Text already stored here is
+// skipped, so pushing the same bundle twice adds nothing. Secrets are
+// scrubbed again on the way in.
+func (m *PortableMemory) Import(mems []ExportMemory) (ImportResult, error) {
+	var res ImportResult
+	if len(mems) > MaxImportBatch {
+		return res, fmt.Errorf("memory: import at most %d memories at a time, got %d", MaxImportBatch, len(mems))
+	}
+	var items []vectorstore.Dated
+	seen := map[string]bool{}
+	kinds := map[string]bool{}
+	for _, em := range mems {
+		text := strings.TrimSpace(em.Text)
+		if text == "" {
+			res.Skipped++
+			continue
+		}
+		scrubbed := redact.Text(text)
+		for _, k := range scrubbed.Kinds {
+			kinds[k] = true
+		}
+		text = scrubbed.Text
+		dup, err := m.Vector.HasText(text)
+		if err != nil {
+			return res, fmt.Errorf("memory: check duplicate: %w", err)
+		}
+		if dup || seen[text] {
+			res.Skipped++
+			continue
+		}
+		seen[text] = true
+		source := em.Source
+		if source == "" {
+			source = "import"
+		}
+		created := em.Created
+		if created <= 0 {
+			created = float64(time.Now().UnixNano()) / 1e9
+		}
+		items = append(items, vectorstore.Dated{Text: text, Source: source, Created: created})
+	}
+	if _, err := m.Vector.AddDated(items); err != nil {
+		return res, fmt.Errorf("memory: import: %w", err)
+	}
+	res.Added = len(items)
+	for k := range kinds {
+		res.Redacted = append(res.Redacted, k)
+	}
+	sort.Strings(res.Redacted)
+	return res, nil
 }
