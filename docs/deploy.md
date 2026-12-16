@@ -112,9 +112,8 @@ The volume starts empty. Options:
 The Obsidian vault (`MEMPORT_WIKI_PATH`) is a laptop path. On the
 server the wiki tier is `/data/wiki` inside the volume.
 
-There's no Ollama on the server, so it uses the hash-fallback
-embedder. Chunks copied from the laptop (embedded with
-`ollama:nomic-embed-text`) show as stale there.
+The hosted compose file runs Ollama next to memport for real
+embeddings; see "Embeddings on the server" in docs/hosted.md.
 
 ## Steps
 

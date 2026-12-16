@@ -59,6 +59,42 @@ into `settings.json`. Hooks scrub secrets before sending. For Hermes,
 install the plugin as usual and put `MEMPORT_REMOTE` and
 `MEMPORT_TOKEN_FILE` in `~/.hermes/.env`.
 
+The MCP server takes the same flags or env, with a **full** token
+(it saves, recalls, forgets and reads stats):
+
+```bash
+memport-mcp --remote https://memport.example.com --token-file ~/.config/memport/token
+```
+
+### Moving a laptop's memory to the server
+
+With a **full** token:
+
+```bash
+memport push --remote https://memport.example.com --token-file ~/.config/memport/token --dry-run
+memport push --remote https://memport.example.com --token-file ~/.config/memport/token
+```
+
+Each memory keeps its source and date. The server skips text it
+already has, so pushing again only sends what's new. The wiki tier
+isn't pushed: it's plain markdown, copy its folder if you want it.
+
+## Embeddings on the server
+
+`deploy/compose.hosted.yml` runs Ollama next to memport (no published
+port; only memport reaches it). Pull the model once, then re-embed
+what was saved with the keyword fallback:
+
+```bash
+docker exec memport-ollama ollama pull nomic-embed-text
+docker restart memport     # memport picks the embedder when it opens a memory
+```
+
+then **Re-embed now** on the Dashboard (or `POST /api/reembed`). Saves
+also catch up a few old memories each time. If Ollama is down when a
+memory is opened, that memory uses the keyword fallback until it's
+closed for being idle and opened again.
+
 ## Backups
 
 ```bash
