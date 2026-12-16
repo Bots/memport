@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/redact"
 )
 
@@ -63,28 +64,86 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (r *Remote) post(path string, in, out any) error {
-	body, _ := json.Marshal(in)
-	req, err := http.NewRequest("POST", r.base+path, bytes.NewReader(body))
+func (r *Remote) post(path string, in, out any) error { return r.do("POST", path, in, out) }
+
+// do sends one API request. in is sent as JSON when not nil; out, when
+// not nil, receives the JSON reply.
+func (r *Remote) do(method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, r.base+path, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+r.token)
-	req.Header.Set("Content-Type", "application/json")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := r.http.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != http.StatusOK {
 		var e struct{ Error string }
 		if json.Unmarshal(data, &e) == nil && e.Error != "" {
-			return fmt.Errorf("%s: %s (%d)", r.base, e.Error, resp.StatusCode)
+			return &APIError{Status: resp.StatusCode, Msg: fmt.Sprintf("%s: %s (%d)", r.base, e.Error, resp.StatusCode)}
 		}
-		return fmt.Errorf("%s: HTTP %d", r.base, resp.StatusCode)
+		return &APIError{Status: resp.StatusCode, Msg: fmt.Sprintf("%s: HTTP %d", r.base, resp.StatusCode)}
+	}
+	if out == nil {
+		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+// APIError is a non-200 reply from the server.
+type APIError struct {
+	Status int
+	Msg    string
+}
+
+func (e *APIError) Error() string { return e.Msg }
+
+// Remember stores text on the server as a deliberate memory (not a
+// capture), scrubbing secrets here first.
+func (r *Remote) Remember(text, source string) (memory.RememberResult, error) {
+	scrubbed := redact.Text(strings.TrimSpace(text))
+	var out memory.RememberResult
+	err := r.post("/api/remember", map[string]string{"text": scrubbed.Text, "source": source}, &out)
+	out.Redacted = append(scrubbed.Kinds, out.Redacted...)
+	return out, err
+}
+
+// Recall searches the server's memory.
+func (r *Remote) Recall(query string, topK int) (memory.RecallResult, error) {
+	var out memory.RecallResult
+	err := r.post("/api/recall", map[string]any{"q": query, "k": topK}, &out)
+	return out, err
+}
+
+// Forget deletes one memory by id; false when there's no such memory.
+func (r *Remote) Forget(id int64) (bool, error) {
+	err := r.do("DELETE", fmt.Sprintf("/api/memories/%d", id), nil, nil)
+	var api *APIError
+	if errors.As(err, &api) && api.Status == http.StatusNotFound {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Stats reports the server's counts for this account.
+func (r *Remote) Stats() (memory.Stats, error) {
+	var out memory.Stats
+	err := r.do("GET", "/api/stats", nil, &out)
+	return out, err
 }
 
 // Capture scrubs secrets here, before anything leaves the machine,
