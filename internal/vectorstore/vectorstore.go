@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -219,6 +220,16 @@ func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, erro
 	} else {
 		for i := range hits {
 			key[i] = float64(hits[i].Score)
+		}
+	}
+	// A captured turn often repeats the question word for word without
+	// answering it ("how big is X?" "No idea."), so it can outrank the
+	// note that does answer it. Captures count a little less than
+	// memories someone chose to save.
+	for i := range hits {
+		if Captured(hits[i].Source) {
+			hits[i].Score *= CapturedWeight
+			key[i] *= CapturedWeight
 		}
 	}
 	scores := make([]float64, len(hits))
@@ -480,6 +491,19 @@ func (s *Store) ReembedSomeStale(n int) (int, error) {
 		return 0, err
 	}
 	return len(ids), nil
+}
+
+// CapturedWeight scales the score of automatically captured turns, so
+// a deliberate memory that matches about as well ranks above them.
+// Small on purpose: with real embeddings a capture that matches much
+// better should still win.
+const CapturedWeight = 0.9
+
+// Captured says whether source is an automatic capture (agent hooks,
+// the Hermes plugin) rather than something saved on purpose (CLI, web,
+// an agent's memport_remember).
+func Captured(source string) bool {
+	return strings.HasPrefix(source, "hook:") || strings.HasPrefix(source, "hermes:")
 }
 
 // minForLift: below this many memories, Lift is just Score.

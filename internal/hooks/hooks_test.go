@@ -203,3 +203,48 @@ func TestKeepEndsKeepsQuestionAndConclusion(t *testing.T) {
 		t.Fatal("short text changed")
 	}
 }
+
+func TestNotWorthKeeping(t *testing.T) {
+	cases := []struct {
+		user, assistant string
+		skip            bool
+	}{
+		// non-answers: they echo the question back above real answers
+		{"how big are my balls?", "No idea. Nothing in memory, the wiki, or any tool output says anything about that, and I'm not going to guess.", true},
+		{"what's the office wifi?", "**I don't know.** It isn't in the repo or in memory.", true},
+		{"where's the backup?", "I’m not sure, nothing I can see says.", true},
+		// small talk
+		{"yo", "Hey, what do you need? I'm on memport (main, clean as of session start).", true},
+		{"thanks", "Anytime. Shout if the deploy acts up again.", true},
+		// kept: a short prompt whose reply states something worth having
+		{"Yes, connect Claude", "Claude Code is now connected to memport. Things you tell Hermes can come up in Claude Code too.", false},
+		{"oops wrong chat", "No worries. Back to the model: it's running on 8081 and the vast.ai tunnel is up.", false},
+		// kept: short question, short real answer
+		{"web port?", "7417, set with --addr.", false},
+		// kept: starts like a non-answer but goes on to do real work
+		{"why is the hook slow?", "Not sure at first, so I timed it. " + strings.Repeat("The recall step spends most of its time embedding the prompt. ", 8), false},
+		// kept: short prompt, real reply
+		{"ok lets improve", strings.Repeat("Starting with ranking: captures now weigh 0.9 against saved notes. ", 4), false},
+	}
+	for _, c := range cases {
+		got := notWorthKeeping(Turn(c.user, c.assistant)) != ""
+		if got != c.skip {
+			t.Errorf("%q -> skip=%v, want %v", c.user, got, c.skip)
+		}
+	}
+	// text that isn't a turn (a compaction tail) is always kept
+	if why := notWorthKeeping("user: no idea\nassistant: no idea"); why != "" {
+		t.Errorf("non-turn text skipped: %s", why)
+	}
+}
+
+func TestCaptureSkipsNonAnswers(t *testing.T) {
+	m := newMem(t)
+	r, err := Capture(m, Turn("how big is the build server?", "No idea, nothing I can see says."), "hook:t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Stored || r.Skipped != "no answer in reply" {
+		t.Fatalf("got %+v", r)
+	}
+}

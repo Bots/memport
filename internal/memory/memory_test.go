@@ -249,3 +249,31 @@ func TestSecondFactsImportKeepsTheFirstFile(t *testing.T) {
 		t.Fatalf("memories: %d, want both facts", n)
 	}
 }
+
+// When a captured turn and a saved note match about equally, the note
+// wins: someone chose to keep it. Without the weight the shorter
+// capture ranks first here.
+func TestSavedNoteWinsCloseCallOverCapture(t *testing.T) {
+	m := newTestMemory(t)
+	for i := 0; i < 30; i++ {
+		if _, err := m.Remember(fmt.Sprintf("User: can you check the deploy script %d\n\nAssistant: Done, it runs cleanly now.", i), fmt.Sprintf("hook:claude-code:s%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.Remember("User: build server RAM?\n\nAssistant: 64 GB.", "hermes:local-abc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Remember("Build server RAM: 64 GB, upgraded in March.", "web"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := m.Recall("build server RAM", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.VectorHits) == 0 || res.VectorHits[0].Source != "web" {
+		for _, h := range res.VectorHits {
+			t.Logf("%.3f %s %q", h.Score, h.Source, h.Text)
+		}
+		t.Fatal("want the saved note first")
+	}
+}

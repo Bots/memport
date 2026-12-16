@@ -66,6 +66,9 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 	if len(text) < minCaptureChars {
 		return CaptureResult{Skipped: "trivial"}, nil
 	}
+	if why := notWorthKeeping(text); why != "" {
+		return CaptureResult{Skipped: why}, nil
+	}
 	if len(text) > MaxCaptureChars {
 		text = keepEnds(text, MaxCaptureChars)
 	}
@@ -74,6 +77,61 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 		return CaptureResult{}, err
 	}
 	return CaptureResult{Stored: res.Stored, Skipped: res.Reason, Redacted: res.Redacted}, nil
+}
+
+// splitTurn undoes Turn. ok is false for text not in that shape (a
+// compaction tail, a hand-made capture), which is then kept as is.
+func splitTurn(text string) (user, assistant string, ok bool) {
+	rest, found := strings.CutPrefix(text, "User: ")
+	if !found {
+		return "", "", false
+	}
+	user, assistant, found = strings.Cut(rest, "\n\nAssistant: ")
+	if !found {
+		return "", "", false
+	}
+	return strings.TrimSpace(user), strings.TrimSpace(assistant), true
+}
+
+// nonAnswers start a reply that says the assistant didn't know. Stored,
+// such a turn only echoes the question back at the next one, often
+// above the note that does answer it.
+var nonAnswers = []string{
+	"no idea", "still no idea", "i don't know", "i do not know", "i'm not sure",
+	"i am not sure", "not sure", "i can't tell", "i cannot tell", "i have no way",
+	"i don't have", "i do not have", "nothing in memory", "no clue", "dunno",
+}
+
+// Replies longer than these are real work, whatever their first words.
+const (
+	maxNonAnswerChars = 400
+	maxSmallTalkChars = 100
+	maxSmallTalkWords = 2
+)
+
+// notWorthKeeping says why a captured turn isn't worth storing, or ""
+// to keep it: a reply that only says it didn't know, or small talk
+// ("yo" / "Hey, what do you need?") where both sides are short.
+func notWorthKeeping(text string) string {
+	user, assistant, ok := splitTurn(text)
+	if !ok || assistant == "" {
+		return ""
+	}
+	if len(assistant) <= maxNonAnswerChars {
+		lead := strings.ToLower(strings.TrimLeft(assistant, " *_#>-\"'`"))
+		lead = strings.ReplaceAll(lead, "’", "'")
+		for _, p := range nonAnswers {
+			if strings.HasPrefix(lead, p) {
+				return "no answer in reply"
+			}
+		}
+	}
+	// a short question can still get a short, useful answer ("web
+	// port?" "7417"): only question-free small talk is dropped
+	if len(strings.Fields(user)) <= maxSmallTalkWords && !strings.Contains(user, "?") && len(assistant) <= maxSmallTalkChars {
+		return "small talk"
+	}
+	return ""
 }
 
 // RecallContext returns a block ready to inject before a reply, or ""
