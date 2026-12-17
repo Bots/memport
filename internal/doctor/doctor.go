@@ -85,6 +85,7 @@ type RemoteStatus struct {
 	Paused    bool
 	Memories  int
 	TokenMode os.FileMode
+	Queued    int // captures waiting on this machine to be sent
 }
 
 // LocalStatus is what a local root holds.
@@ -174,6 +175,9 @@ func Run(e Env) []Finding {
 				if st.Paused {
 					add(Warn, c.Remote, "capture is paused: agents save nothing")
 				}
+			}
+			if st.Queued > 0 {
+				add(Warn, c.Remote, "%d captures queued on this machine while the server was unreachable; they go with the next capture", st.Queued)
 			}
 			if st.TokenMode&0o077 != 0 {
 				add(Fail, c.TokenFile, "others on this machine can read the token (chmod 600 %s)", c.TokenFile)

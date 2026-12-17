@@ -52,6 +52,7 @@ func checkRemote(url, tokenFile string) doctor.RemoteStatus {
 		st.Err = err
 		return st
 	}
+	st.Queued = r.Queued()
 	s, err := r.Stats()
 	var api *hooks.APIError
 	switch {

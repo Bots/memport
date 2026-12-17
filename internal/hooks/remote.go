@@ -23,6 +23,7 @@ type Remote struct {
 	base  string
 	token string
 	http  *http.Client
+	spool string // queued captures, see spool.go ("" = no queue)
 }
 
 // LoadRemote checks the server URL and reads the token file. Plain
@@ -47,7 +48,7 @@ func LoadRemote(rawURL, tokenFile string) (*Remote, error) {
 	if !strings.HasPrefix(token, "mp_") || len(token) > 100 || strings.ContainsAny(token, " \n\t") {
 		return nil, fmt.Errorf("%s doesn't hold a memport API token (they start with mp_)", tokenFile)
 	}
-	return &Remote{base: u.String(), token: token, http: &http.Client{Timeout: 8 * time.Second}}, nil
+	return &Remote{base: u.String(), token: token, http: &http.Client{Timeout: 8 * time.Second}, spool: DefaultSpoolDir(u.String())}, nil
 }
 
 // TokenFileTooOpen reports a token file others on this machine can read.
@@ -150,6 +151,10 @@ func (r *Remote) Import(mems []memory.ExportMemory) (memory.ImportResult, error)
 	return out, err
 }
 
+// SetSpoolDir sets where captures queue while the server is down; ""
+// turns the queue off.
+func (r *Remote) SetSpoolDir(dir string) { r.spool = dir }
+
 // SetTimeout changes the per-request timeout (8s by default, sized for
 // hooks that must not hold up an agent).
 func (r *Remote) SetTimeout(d time.Duration) { r.http.Timeout = d }
@@ -179,7 +184,16 @@ func (r *Remote) Capture(text, source string) (CaptureResult, error) {
 		Redacted []string `json:"redacted"`
 	}
 	err := r.post("/api/hook/capture", map[string]string{"text": scrubbed.Text, "source": source}, &out)
-	return CaptureResult{Stored: out.Stored, Skipped: out.Skipped, Redacted: append(scrubbed.Kinds, out.Redacted...)}, err
+	res := CaptureResult{Stored: out.Stored, Skipped: out.Skipped, Redacted: append(scrubbed.Kinds, out.Redacted...)}
+	if err != nil {
+		// server unreachable or failing: keep the turn for a later capture
+		if retryable(err) && r.enqueue(scrubbed.Text, source) == nil {
+			return CaptureResult{Skipped: "queued: " + err.Error(), Redacted: scrubbed.Kinds}, nil
+		}
+		return res, err
+	}
+	r.Flush()
+	return res, nil
 }
 
 func (r *Remote) RecallContext(query string, topK int, minScore float32) (string, error) {
