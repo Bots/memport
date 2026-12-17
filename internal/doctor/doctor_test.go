@@ -90,6 +90,9 @@ func TestDoctorHappyPathAndTokenScopes(t *testing.T) {
 	if !has(got, OK, "one store", "https://m.example") {
 		t.Errorf("want one store: %v", got)
 	}
+	if !has(got, OK, "https://m.example", "with my token (a capture token") || !has(got, OK, "https://m.example", "with full; 0 memories") {
+		t.Errorf("want one line per token, capture without a count: %v", got)
+	}
 	for _, f := range got {
 		if f.Level != OK {
 			t.Errorf("unexpected %v", f)

@@ -165,7 +165,15 @@ func Run(e Env) []Finding {
 			if st.Err != nil {
 				add(Fail, c.Remote, "%v", st.Err)
 			} else {
-				add(OK, c.Remote, "answers; %d memories, embedder %s", st.Memories, st.Embedder)
+				tok := ""
+				if c.TokenFile != "" {
+					tok = " with " + filepath.Base(c.TokenFile)
+				}
+				if st.Scope == "capture" {
+					add(OK, c.Remote, "answers%s (a capture token: it can capture and recall, not read stats)", tok)
+				} else {
+					add(OK, c.Remote, "answers%s; %d memories, embedder %s", tok, st.Memories, st.Embedder)
+				}
 				if strings.HasPrefix(st.Embedder, "hash") {
 					add(Warn, c.Remote, "keyword-only search (no Ollama on the server)")
 				}
