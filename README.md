@@ -399,6 +399,11 @@ result, _ := mem.Recall("what is my favorite editor", 5)
 fmt.Println(result.AsText())
 ```
 
+## How it's put together
+
+Every program, layer and file, with a diagram:
+[docs/architecture.md](docs/architecture.md).
+
 ## Status
 
 Vector search is brute-force cosine in plain Go, fine to tens of
