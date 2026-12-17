@@ -93,6 +93,53 @@ func cmdForget(args []string) {
 	}
 }
 
+// cmdPrune applies the current capture filters to stored captures, on
+// a local root or (with --remote, or MEMPORT_REMOTE) a server.
+func cmdPrune(args []string) {
+	fs := flag.NewFlagSet("prune", flag.ExitOnError)
+	rootArg := fs.String("root", "", "memory root dir (default: $MEMPORT_HOME or ~/.memport)")
+	remote := fs.String("remote", os.Getenv("MEMPORT_REMOTE"), "memport-web server URL (env MEMPORT_REMOTE)")
+	tokenFile := fs.String("token-file", os.Getenv("MEMPORT_TOKEN_FILE"), "file holding a full-access API token (env MEMPORT_TOKEN_FILE)")
+	dryRun := fs.Bool("dry-run", false, "list what would go, change nothing")
+	parseFlags(fs, args)
+	var pruned []hooks.Pruned
+	where := ""
+	if *remote != "" && *rootArg == "" {
+		r, err := hooks.LoadRemote(*remote, *tokenFile)
+		if err != nil {
+			fail(err)
+		}
+		r.SetTimeout(2 * time.Minute)
+		if pruned, err = r.Prune(*dryRun); err != nil {
+			fail(err)
+		}
+		where = *remote
+	} else {
+		root := *rootArg
+		if root == "" {
+			root = defaultRoot()
+		}
+		mem := mustOpen(root)
+		defer mem.Close()
+		var err error
+		if pruned, err = hooks.Prune(mem, *dryRun); err != nil {
+			fail(err)
+		}
+		where = root
+	}
+	for _, p := range pruned {
+		fmt.Printf("#%d  %s  (%s)\n    %s\n", p.ID, p.Reason, p.Source, p.Preview)
+	}
+	switch {
+	case len(pruned) == 0:
+		fmt.Printf("nothing to prune on %s\n", where)
+	case *dryRun:
+		fmt.Printf("would move %d captures on %s to the trash (run without --dry-run to do it)\n", len(pruned), where)
+	default:
+		fmt.Printf("moved %d captures on %s to the trash (restorable for %d days)\n", len(pruned), where, vectorstore.TrashDays)
+	}
+}
+
 // cmdTrash lists forgotten memories that can still be restored, and
 // with --log the forget log.
 func cmdTrash(args []string) {

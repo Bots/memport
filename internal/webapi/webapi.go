@@ -60,6 +60,7 @@ var tenantRoutes = []struct {
 	{"GET /api/trash", apiTrash},
 	{"POST /api/trash/{id}/restore", apiRestore},
 	{"GET /api/forget-log", apiForgetLog},
+	{"POST /api/prune", apiPrune},
 	{"POST /api/hook/capture", apiHookCapture},
 	{"POST /api/hook/recall", apiHookRecall},
 }
@@ -369,6 +370,24 @@ func apiForgetLog(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		out = append(out, line{unix(e.At), e.Action, e.ChunkID, e.Source, e.Preview, e.By})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"log": out})
+}
+
+// apiPrune applies today's capture filters to stored captures:
+// {"dry_run": true} lists what would go, otherwise it goes to the trash.
+func apiPrune(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	var req struct {
+		DryRun bool `json:"dry_run"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`want {"dry_run": true|false}`))
+		return
+	}
+	pruned, err := hooks.Prune(t.Mem, req.DryRun)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pruned": pruned, "dry_run": req.DryRun})
 }
 
 func unix(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }

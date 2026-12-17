@@ -142,6 +142,8 @@ func main() {
 
 	case "push":
 		cmdPush(rest)
+	case "prune":
+		cmdPrune(rest)
 	case "doctor":
 		cmdDoctor(rest)
 	case "trash":
@@ -196,6 +198,8 @@ usage:
   memport export <path> [--root PATH]
   memport push --remote URL --token-file FILE [--root PATH] [--dry-run]
   memport doctor                           check how agents here reach memport
+  memport prune [--dry-run] [--root PATH | --remote URL --token-file FILE]
+                                           trash old captures today's filters would skip
   memport trash [--log] [--root PATH]      forgotten memories, restorable for 7 days
   memport restore <id>... [--root PATH]
 

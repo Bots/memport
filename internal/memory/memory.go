@@ -156,9 +156,18 @@ func (m *PortableMemory) Remember(text, source string) (RememberResult, error) {
 	if len(chunks) == 0 {
 		return RememberResult{Stored: false, Reason: "already stored", Redacted: scrubbed.Kinds}, nil
 	}
-	if _, err := m.Vector.AddMany(chunks, source, ""); err != nil {
+	ids, skipped, err := m.Vector.AddManyNew(chunks, source, "")
+	if err != nil {
 		return RememberResult{}, fmt.Errorf("memory: embed/store: %w", err)
 	}
+	if len(ids) == 0 {
+		var of int64
+		for _, id := range skipped {
+			of = id
+		}
+		return RememberResult{Stored: false, Reason: fmt.Sprintf("already stored (near copy of #%d)", of), Redacted: scrubbed.Kinds}, nil
+	}
+	chunks = chunks[:len(ids)] // count what was stored
 	// Catch up a few chunks saved under another model (say, while Ollama
 	// was down), so they rank properly again without a manual reembed.
 	// Never toward the hash fallback: that would throw away real vectors.

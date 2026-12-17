@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/Bots/memport/internal/memory"
 )
@@ -63,6 +65,7 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 	if mem.CapturePaused() {
 		return CaptureResult{Skipped: "capture paused"}, nil
 	}
+	text = strings.TrimSpace(StripPastes(text))
 	if len(text) < minCaptureChars {
 		return CaptureResult{Skipped: "trivial"}, nil
 	}
@@ -77,6 +80,36 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 		return CaptureResult{}, err
 	}
 	return CaptureResult{Stored: res.Stored, Skipped: res.Reason, Redacted: res.Redacted}, nil
+}
+
+// pasteBlock matches text a user pasted into the chat, as Claude Code
+// marks it. A paste is usually a log, a JSON dump or a terminal
+// session: stored, it buries the conversation around it.
+var pasteBlock = regexp.MustCompile(`(?s)<pasted_content[^>]*>.*?</pasted_content[^>]*>`)
+
+// StripPastes replaces pasted blocks with a short note, keeping the
+// words around them.
+func StripPastes(text string) string {
+	return pasteBlock.ReplaceAllStringFunc(text, func(m string) string {
+		return fmt.Sprintf("[pasted text, %d chars, not kept]", len(m))
+	})
+}
+
+// blobRatio: below this share of letters and whitespace, text is a
+// dump (JSON, progress bars, hashes) rather than something said. On
+// real memories prose sits around 0.9 and every one under 0.6 was junk.
+const blobRatio = 0.6
+
+// LooksLikeBlob says whether s is mostly symbols and digits.
+func LooksLikeBlob(s string) bool {
+	n, words := 0, 0
+	for _, r := range s {
+		n++
+		if unicode.IsLetter(r) || unicode.IsSpace(r) {
+			words++
+		}
+	}
+	return n >= 80 && float64(words)/float64(n) < blobRatio
 }
 
 // splitTurn undoes Turn. ok is false for text not in that shape (a
@@ -109,10 +142,16 @@ const (
 	maxSmallTalkWords = 2
 )
 
-// notWorthKeeping says why a captured turn isn't worth storing, or ""
-// to keep it: a reply that only says it didn't know, or small talk
-// ("yo" / "Hey, what do you need?") where both sides are short.
+// NotWorthKeeping says why a captured turn isn't worth storing, or ""
+// to keep it: a dump of symbols, a reply that only says it didn't know,
+// or small talk ("yo" / "Hey, what do you need?") where both sides are
+// short.
+func NotWorthKeeping(text string) string { return notWorthKeeping(text) }
+
 func notWorthKeeping(text string) string {
+	if LooksLikeBlob(text) {
+		return "mostly symbols, not words"
+	}
 	user, assistant, ok := splitTurn(text)
 	if !ok || assistant == "" {
 		return ""

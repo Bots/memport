@@ -151,6 +151,16 @@ func (r *Remote) Import(mems []memory.ExportMemory) (memory.ImportResult, error)
 	return out, err
 }
 
+// Prune runs memport's capture filters over the server's stored
+// captures; see Prune.
+func (r *Remote) Prune(dryRun bool) ([]Pruned, error) {
+	var out struct {
+		Pruned []Pruned `json:"pruned"`
+	}
+	err := r.post("/api/prune", map[string]bool{"dry_run": dryRun}, &out)
+	return out.Pruned, err
+}
+
 // SetSpoolDir sets where captures queue while the server is down; ""
 // turns the queue off.
 func (r *Remote) SetSpoolDir(dir string) { r.spool = dir }
@@ -170,7 +180,7 @@ func (r *Remote) Stats() (memory.Stats, error) {
 // then sends the text. The server applies pause, size and redaction
 // rules again.
 func (r *Remote) Capture(text, source string) (CaptureResult, error) {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(StripPastes(text))
 	if len(text) < minCaptureChars {
 		return CaptureResult{Skipped: "trivial"}, nil
 	}

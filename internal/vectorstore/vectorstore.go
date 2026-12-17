@@ -123,6 +123,134 @@ func (s *Store) Add(text, source, tags string) (int64, error) {
 	return ids[0], nil
 }
 
+// DuplicateCosine: two memories this similar under a real embedding
+// model say the same thing. On real data every pair at 0.97 or above
+// was a copy (the same turn stored twice, re-sent text, a repeated
+// paste), and the closest pair that wasn't scored 0.93. The hash
+// fallback's scores don't mean that, so with it only exact copies count.
+const DuplicateCosine = 0.97
+
+// Dup is a stored memory that copies an older one.
+type Dup struct {
+	ID     int64
+	Of     int64 // the older memory it copies, which is kept
+	Source string
+	Text   string
+}
+
+// realModel says whether near-duplicate detection can be trusted.
+func (s *Store) realModel() bool {
+	_, hashing := s.embedder.(*embeddings.HashEmbedder)
+	return !hashing
+}
+
+type storedVec struct {
+	id  int64
+	src string
+	txt string
+	vec []float32
+}
+
+func (s *Store) currentVectors() ([]storedVec, error) {
+	rows, err := s.db.Query(`SELECT id, source, text, vector FROM chunks WHERE model = ? ORDER BY id`, s.embedder.Name())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []storedVec
+	for rows.Next() {
+		var v storedVec
+		var b []byte
+		if err := rows.Scan(&v.id, &v.src, &v.txt, &b); err != nil {
+			return nil, err
+		}
+		v.vec = decodeVector(b)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// nearest returns the stored memory most similar to vec, and how similar.
+func nearest(vec []float32, among []storedVec) (int64, float32) {
+	n := norm(vec)
+	if n == 0 {
+		return 0, 0
+	}
+	var best int64
+	var bestScore float32
+	for _, v := range among {
+		if c := cosine(v.vec, vec, n); c > bestScore {
+			best, bestScore = v.id, c
+		}
+	}
+	return best, bestScore
+}
+
+// NearDuplicates lists memories that copy an older one (threshold is a
+// cosine, see DuplicateCosine). Each is reported once, against the
+// oldest memory it copies. With the hash fallback, nothing: its scores
+// can't tell a copy from a close paraphrase.
+func (s *Store) NearDuplicates(threshold float32) ([]Dup, error) {
+	if !s.realModel() {
+		return nil, nil
+	}
+	all, err := s.currentVectors()
+	if err != nil {
+		return nil, err
+	}
+	var out []Dup
+	var kept []storedVec
+	for _, v := range all { // oldest first
+		if id, score := nearest(v.vec, kept); score >= threshold {
+			out = append(out, Dup{ID: v.id, Of: id, Source: v.src, Text: v.txt})
+			continue
+		}
+		kept = append(kept, v)
+	}
+	return out, nil
+}
+
+// AddManyNew is AddMany, skipping texts that copy a memory already
+// stored (or one earlier in texts): reported in skipped by index, with
+// the id they copy. Real embedding models only; with the hash fallback
+// every text is added.
+func (s *Store) AddManyNew(texts []string, source, tags string) (ids []int64, skipped map[int]int64, err error) {
+	if len(texts) == 0 {
+		return nil, nil, nil
+	}
+	vecs, err := s.embedder.Embed(texts)
+	if err != nil {
+		return nil, nil, fmt.Errorf("vectorstore: embed: %w", err)
+	}
+	var existing []storedVec
+	if s.realModel() {
+		if existing, err = s.currentVectors(); err != nil {
+			return nil, nil, err
+		}
+	}
+	skipped = map[int]int64{}
+	now := float64(time.Now().UnixNano()) / 1e9
+	for i, text := range texts {
+		if s.realModel() {
+			if id, score := nearest(vecs[i], existing); score >= DuplicateCosine {
+				skipped[i] = id
+				continue
+			}
+		}
+		res, err := s.db.Exec(
+			`INSERT INTO chunks (text, source, tags, created, model, dim, vector) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			text, source, tags, now, s.embedder.Name(), s.embedder.Dim(), encodeVector(vecs[i]),
+		)
+		if err != nil {
+			return ids, skipped, err
+		}
+		id, _ := res.LastInsertId()
+		ids = append(ids, id)
+		existing = append(existing, storedVec{id: id, src: source, txt: text, vec: vecs[i]})
+	}
+	return ids, skipped, nil
+}
+
 // Dated is a memory carried over from another store, keeping its source
 // and the time it was first saved.
 type Dated struct {
