@@ -163,6 +163,9 @@ func notWorthKeeping(text string) string {
 	if isContextSummary(text) {
 		return "context summary"
 	}
+	if strings.HasPrefix(text, "User: <task-notification") {
+		return "task notification"
+	}
 	user, assistant, ok := splitTurn(text)
 	if !ok || assistant == "" {
 		return ""
@@ -334,7 +337,8 @@ func readTranscript(path string) ([]msg, error) {
 			continue
 		}
 		if e.Type == "user" && strings.HasPrefix(text, "<") &&
-			(strings.HasPrefix(text, "<command-") || strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<system-reminder")) {
+			(strings.HasPrefix(text, "<command-") || strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<system-reminder") ||
+				strings.HasPrefix(text, "<task-notification")) { // a background task finishing, not the user
 			continue
 		}
 		out = append(out, msg{role: e.Type, text: text})

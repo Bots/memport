@@ -255,6 +255,7 @@ func TestContextSummariesAreNotCaptured(t *testing.T) {
 	lines := []string{
 		`{"type":"user","message":{"role":"user","content":"fix the door shader"}}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixed: the emission was doubled."}]}}`,
+		`{"type":"user","message":{"role":"user","content":"<task-notification> <task-id>b1</task-id> <status>completed</status> </task-notification>"}}`,
 		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. Summary: lots"}}`,
 	}
 	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
