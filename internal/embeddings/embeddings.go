@@ -10,6 +10,7 @@ package embeddings
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -59,7 +60,7 @@ func NewOllamaEmbedder(baseURL, model string) (*OllamaEmbedder, error) {
 	e := &OllamaEmbedder{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		model:   model,
-		client:  &http.Client{Timeout: 15 * time.Second},
+		client:  &http.Client{},
 	}
 	probe, err := e.Embed([]string{"dimension probe"})
 	if err != nil {
@@ -72,7 +73,28 @@ func NewOllamaEmbedder(baseURL, model string) (*OllamaEmbedder, error) {
 	return e, nil
 }
 
+// ollamaBatch caps how many texts go in one request. On a small server
+// with no GPU (2 vCPUs) 32 memories took longer than any sane timeout;
+// 8 at a time keeps each request short and the time limit meaningful.
+const ollamaBatch = 8
+
+// ollamaTimeout is the time limit for one request of n texts: enough for
+// a slow CPU, and still quick to give up on an Ollama that hangs.
+func ollamaTimeout(n int) time.Duration { return 15*time.Second + time.Duration(n)*5*time.Second }
+
 func (e *OllamaEmbedder) Embed(texts []string) ([][]float32, error) {
+	out := make([][]float32, 0, len(texts))
+	for i := 0; i < len(texts); i += ollamaBatch {
+		vecs, err := e.embedBatch(texts[i:min(i+ollamaBatch, len(texts))])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, vecs...)
+	}
+	return out, nil
+}
+
+func (e *OllamaEmbedder) embedBatch(texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
@@ -80,7 +102,14 @@ func (e *OllamaEmbedder) Embed(texts []string) ([][]float32, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := e.client.Post(e.baseURL+"/api/embed", "application/json", bytes.NewReader(body))
+	ctx, cancel := context.WithTimeout(context.Background(), ollamaTimeout(len(texts)))
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", e.baseURL+"/api/embed", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := e.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("ollama: request: %w", err)
 	}
