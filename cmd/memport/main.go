@@ -142,6 +142,8 @@ func main() {
 
 	case "push":
 		cmdPush(rest)
+	case "doctor":
+		cmdDoctor(rest)
 	case "trash":
 		cmdTrash(rest)
 	case "restore":
@@ -193,6 +195,7 @@ usage:
   memport --version
   memport export <path> [--root PATH]
   memport push --remote URL --token-file FILE [--root PATH] [--dry-run]
+  memport doctor                           check how agents here reach memport
   memport trash [--log] [--root PATH]      forgotten memories, restorable for 7 days
   memport restore <id>... [--root PATH]
 

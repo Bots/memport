@@ -410,6 +410,11 @@ func cmdHooks(args []string) {
 				fail(fmt.Errorf("connection check failed: %w", err))
 			}
 			fmt.Printf("connected to %s\n", strings.TrimRight(*remote, "/"))
+			// a full token can read and delete everything; hooks only
+			// capture and recall, which a capture token covers
+			if _, err := r.Stats(); err == nil {
+				fmt.Println("note: this is a full token. Hooks only need a capture token (Account page, scope \"capture\"),\n      which can't read or delete your memory if this machine or file leaks.")
+			}
 		}
 		target = hooks.Target{Remote: strings.TrimRight(*remote, "/"), TokenFile: tf}
 	}
