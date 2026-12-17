@@ -14,9 +14,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/Bots/memport/internal/memory"
+	"github.com/Bots/memport/internal/wiki"
 )
 
 const (
@@ -63,6 +66,7 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 	if mem.CapturePaused() {
 		return CaptureResult{Skipped: "capture paused"}, nil
 	}
+	text = strings.TrimSpace(StripPastes(text))
 	if len(text) < minCaptureChars {
 		return CaptureResult{Skipped: "trivial"}, nil
 	}
@@ -77,6 +81,43 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 		return CaptureResult{}, err
 	}
 	return CaptureResult{Stored: res.Stored, Skipped: res.Reason, Redacted: res.Redacted}, nil
+}
+
+// pasteBlock matches text a user pasted into the chat, as Claude Code
+// marks it. A paste is usually a log, a JSON dump or a terminal
+// session: stored, it buries the conversation around it.
+var pasteBlock = regexp.MustCompile(`(?s)<pasted_content[^>]*>.*?</pasted_content[^>]*>`)
+
+// StripPastes replaces pasted blocks with a short note, keeping the
+// words around them.
+func StripPastes(text string) string {
+	return pasteBlock.ReplaceAllStringFunc(text, func(m string) string {
+		return fmt.Sprintf("[pasted text, %d chars, not kept]", len(m))
+	})
+}
+
+// blobRatio: below this share of letters and whitespace, text is a
+// dump (JSON, progress bars, hashes) rather than something said. On
+// real memories prose sits around 0.9 and every one under 0.6 was junk.
+const blobRatio = 0.6
+
+// LooksLikeBlob says whether s is mostly symbols and digits.
+func LooksLikeBlob(s string) bool {
+	n, words := 0, 0
+	for _, r := range s {
+		n++
+		if unicode.IsLetter(r) || unicode.IsSpace(r) {
+			words++
+		}
+	}
+	return n >= 80 && float64(words)/float64(n) < blobRatio
+}
+
+// isContextSummary spots a piece of the recap Claude Code writes when a
+// session runs out of context, stored by versions that captured it.
+func isContextSummary(text string) bool {
+	return strings.Contains(text, "<tools-used-before-summary>") ||
+		strings.Contains(text, "This session is being continued from a previous conversation that ran out of context")
 }
 
 // splitTurn undoes Turn. ok is false for text not in that shape (a
@@ -109,10 +150,22 @@ const (
 	maxSmallTalkWords = 2
 )
 
-// notWorthKeeping says why a captured turn isn't worth storing, or ""
-// to keep it: a reply that only says it didn't know, or small talk
-// ("yo" / "Hey, what do you need?") where both sides are short.
+// NotWorthKeeping says why a captured turn isn't worth storing, or ""
+// to keep it: a dump of symbols, a reply that only says it didn't know,
+// or small talk ("yo" / "Hey, what do you need?") where both sides are
+// short.
+func NotWorthKeeping(text string) string { return notWorthKeeping(text) }
+
 func notWorthKeeping(text string) string {
+	if LooksLikeBlob(text) {
+		return "mostly symbols, not words"
+	}
+	if isContextSummary(text) {
+		return "context summary"
+	}
+	if strings.HasPrefix(text, "User: <task-notification") {
+		return "task notification"
+	}
 	user, assistant, ok := splitTurn(text)
 	if !ok || assistant == "" {
 		return ""
@@ -161,9 +214,20 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 		text := strings.Join(strings.Fields(h.Text), " ")
 		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.Format("2006-01-02"), h.Score, truncate(text, 400)))
 	}
-	shown := 0
-	for _, w := range res.WikiMatches {
-		if shown == 3 {
+	lines = append(lines, wikiLines(res.WikiMatches)...)
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return recallHeader + strings.Join(lines, "\n"), nil
+}
+
+const recallHeader = "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n"
+
+// wikiLines formats up to three wiki matches for a recall block.
+func wikiLines(matches []wiki.SearchResult) []string {
+	var lines []string
+	for _, w := range matches {
+		if len(lines) == 3 {
 			break
 		}
 		// An unreviewed page nobody has looked at for weeks stops being
@@ -178,13 +242,8 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 			where += " (" + label + ")"
 		}
 		lines = append(lines, fmt.Sprintf("- wiki %s: %s", where, truncate(strings.TrimSpace(w.Line), 200)))
-		shown++
 	}
-	if len(lines) == 0 {
-		return "", nil
-	}
-	return "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n" +
-		strings.Join(lines, "\n"), nil
+	return lines
 }
 
 // keepEnds shortens s to about n bytes by cutting from the middle: the
@@ -237,9 +296,13 @@ func ReadClaudeInput(r io.Reader) (ClaudeInput, error) {
 }
 
 type transcriptEntry struct {
-	Type    string `json:"type"`
-	IsMeta  bool   `json:"isMeta"`
-	Message struct {
+	Type   string `json:"type"`
+	IsMeta bool   `json:"isMeta"`
+	// IsCompactSummary marks the summary Claude Code writes when a
+	// session runs out of context: its own recap, not something the user
+	// said, and long enough to bury the turns around it.
+	IsCompactSummary bool `json:"isCompactSummary"`
+	Message          struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -263,7 +326,7 @@ func readTranscript(path string) ([]msg, error) {
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		var e transcriptEntry
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.IsMeta {
+		if json.Unmarshal(sc.Bytes(), &e) != nil || e.IsMeta || e.IsCompactSummary {
 			continue
 		}
 		if e.Type != "user" && e.Type != "assistant" {
@@ -274,7 +337,8 @@ func readTranscript(path string) ([]msg, error) {
 			continue
 		}
 		if e.Type == "user" && strings.HasPrefix(text, "<") &&
-			(strings.HasPrefix(text, "<command-") || strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<system-reminder")) {
+			(strings.HasPrefix(text, "<command-") || strings.HasPrefix(text, "<local-command") || strings.HasPrefix(text, "<system-reminder") ||
+				strings.HasPrefix(text, "<task-notification")) { // a background task finishing, not the user
 			continue
 		}
 		out = append(out, msg{role: e.Type, text: text})

@@ -252,7 +252,11 @@ func (h *Hosted) resolve(r *http.Request) (*Tenant, func(), int, error) {
 	if err != nil {
 		return nil, nil, http.StatusInternalServerError, errors.New("couldn't open your memory")
 	}
-	return &Tenant{Mem: mem, Hosted: true}, release, 0, nil
+	actor := "web"
+	if hasBearer(r) {
+		actor = "token " + strconv.Quote(h.Accounts.TokenName(bearer(r)))
+	}
+	return &Tenant{Mem: mem, Hosted: true, Actor: actor}, release, 0, nil
 }
 
 // quotaGuard refuses writes past the quota. Deleting is always

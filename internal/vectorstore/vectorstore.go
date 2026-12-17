@@ -50,6 +50,28 @@ CREATE TABLE IF NOT EXISTS chunks (
     vector  BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_source ON chunks(source);
+-- forgotten chunks wait here, restorable, until purged (TrashDays)
+CREATE TABLE IF NOT EXISTS trash (
+    id         INTEGER PRIMARY KEY,
+    text       TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    tags       TEXT NOT NULL DEFAULT '',
+    created    REAL NOT NULL,
+    model      TEXT NOT NULL,
+    dim        INTEGER NOT NULL,
+    vector     BLOB NOT NULL,
+    deleted_at REAL NOT NULL,
+    deleted_by TEXT NOT NULL DEFAULT ''
+);
+-- every forget, restore and purge, kept after the text is gone
+CREATE TABLE IF NOT EXISTS forget_log (
+    at       REAL NOT NULL,
+    action   TEXT NOT NULL,
+    chunk_id INTEGER NOT NULL,
+    source   TEXT NOT NULL,
+    preview  TEXT NOT NULL,
+    by       TEXT NOT NULL DEFAULT ''
+);
 `
 
 type Store struct {
@@ -69,7 +91,12 @@ func Open(path string, embedder embeddings.Embedder) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("vectorstore: schema: %w", err)
 	}
-	return &Store{db: db, embedder: embedder}, nil
+	st := &Store{db: db, embedder: embedder}
+	if _, err := st.PurgeTrash(time.Now()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("vectorstore: purge trash: %w", err)
+	}
+	return st, nil
 }
 
 func encodeVector(v []float32) []byte {
@@ -94,6 +121,134 @@ func (s *Store) Add(text, source, tags string) (int64, error) {
 		return 0, err
 	}
 	return ids[0], nil
+}
+
+// DuplicateCosine: two memories this similar under a real embedding
+// model say the same thing. On real data every pair at 0.97 or above
+// was a copy (the same turn stored twice, re-sent text, a repeated
+// paste), and the closest pair that wasn't scored 0.93. The hash
+// fallback's scores don't mean that, so with it only exact copies count.
+const DuplicateCosine = 0.97
+
+// Dup is a stored memory that copies an older one.
+type Dup struct {
+	ID     int64
+	Of     int64 // the older memory it copies, which is kept
+	Source string
+	Text   string
+}
+
+// realModel says whether near-duplicate detection can be trusted.
+func (s *Store) realModel() bool {
+	_, hashing := s.embedder.(*embeddings.HashEmbedder)
+	return !hashing
+}
+
+type storedVec struct {
+	id  int64
+	src string
+	txt string
+	vec []float32
+}
+
+func (s *Store) currentVectors() ([]storedVec, error) {
+	rows, err := s.db.Query(`SELECT id, source, text, vector FROM chunks WHERE model = ? ORDER BY id`, s.embedder.Name())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []storedVec
+	for rows.Next() {
+		var v storedVec
+		var b []byte
+		if err := rows.Scan(&v.id, &v.src, &v.txt, &b); err != nil {
+			return nil, err
+		}
+		v.vec = decodeVector(b)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// nearest returns the stored memory most similar to vec, and how similar.
+func nearest(vec []float32, among []storedVec) (int64, float32) {
+	n := norm(vec)
+	if n == 0 {
+		return 0, 0
+	}
+	var best int64
+	var bestScore float32
+	for _, v := range among {
+		if c := cosine(v.vec, vec, n); c > bestScore {
+			best, bestScore = v.id, c
+		}
+	}
+	return best, bestScore
+}
+
+// NearDuplicates lists memories that copy an older one (threshold is a
+// cosine, see DuplicateCosine). Each is reported once, against the
+// oldest memory it copies. With the hash fallback, nothing: its scores
+// can't tell a copy from a close paraphrase.
+func (s *Store) NearDuplicates(threshold float32) ([]Dup, error) {
+	if !s.realModel() {
+		return nil, nil
+	}
+	all, err := s.currentVectors()
+	if err != nil {
+		return nil, err
+	}
+	var out []Dup
+	var kept []storedVec
+	for _, v := range all { // oldest first
+		if id, score := nearest(v.vec, kept); score >= threshold {
+			out = append(out, Dup{ID: v.id, Of: id, Source: v.src, Text: v.txt})
+			continue
+		}
+		kept = append(kept, v)
+	}
+	return out, nil
+}
+
+// AddManyNew is AddMany, skipping texts that copy a memory already
+// stored (or one earlier in texts): reported in skipped by index, with
+// the id they copy. Real embedding models only; with the hash fallback
+// every text is added.
+func (s *Store) AddManyNew(texts []string, source, tags string) (ids []int64, skipped map[int]int64, err error) {
+	if len(texts) == 0 {
+		return nil, nil, nil
+	}
+	vecs, err := s.embedder.Embed(texts)
+	if err != nil {
+		return nil, nil, fmt.Errorf("vectorstore: embed: %w", err)
+	}
+	var existing []storedVec
+	if s.realModel() {
+		if existing, err = s.currentVectors(); err != nil {
+			return nil, nil, err
+		}
+	}
+	skipped = map[int]int64{}
+	now := float64(time.Now().UnixNano()) / 1e9
+	for i, text := range texts {
+		if s.realModel() {
+			if id, score := nearest(vecs[i], existing); score >= DuplicateCosine {
+				skipped[i] = id
+				continue
+			}
+		}
+		res, err := s.db.Exec(
+			`INSERT INTO chunks (text, source, tags, created, model, dim, vector) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			text, source, tags, now, s.embedder.Name(), s.embedder.Dim(), encodeVector(vecs[i]),
+		)
+		if err != nil {
+			return ids, skipped, err
+		}
+		id, _ := res.LastInsertId()
+		ids = append(ids, id)
+		existing = append(existing, storedVec{id: id, src: source, txt: text, vec: vecs[i]})
+	}
+	return ids, skipped, nil
 }
 
 // Dated is a memory carried over from another store, keeping its source
@@ -320,23 +475,168 @@ func cosine(a, b []float32, bNorm float32) float32 {
 	return float32(dot) / (aNorm * bNorm)
 }
 
+// DeleteSource moves every chunk stored under source to the trash.
 func (s *Store) DeleteSource(source string) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM chunks WHERE source = ?`, source)
+	return s.trashWhere(`source = ?`, []any{source}, "")
+}
+
+// DeleteSourceBy is DeleteSource, noting who asked (for the log).
+func (s *Store) DeleteSourceBy(source, by string) (int64, error) {
+	return s.trashWhere(`source = ?`, []any{source}, by)
+}
+
+// Delete moves one chunk to the trash. Reports whether it existed.
+func (s *Store) Delete(id int64) (bool, error) { return s.DeleteBy(id, "") }
+
+// DeleteBy is Delete, noting who asked (for the log).
+func (s *Store) DeleteBy(id int64, by string) (bool, error) {
+	n, err := s.trashWhere(`id = ?`, []any{id}, by)
+	return n > 0, err
+}
+
+// TrashDays is how long a forgotten memory can be restored.
+const TrashDays = 7
+
+// previewLen: how much of a forgotten memory the log keeps, enough to
+// tell what it was after the text itself is purged.
+const previewLen = 80
+
+func (s *Store) trashWhere(where string, args []any, by string) (int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	now := float64(time.Now().UnixNano()) / 1e9
+	if _, err := tx.Exec(`INSERT INTO forget_log (at, action, chunk_id, source, preview, by)
+		SELECT ?, 'forgot', id, source, substr(text, 1, ?), ? FROM chunks WHERE `+where,
+		append([]any{now, previewLen, by}, args...)...); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO trash (id, text, source, tags, created, model, dim, vector, deleted_at, deleted_by)
+		SELECT id, text, source, tags, created, model, dim, vector, ?, ? FROM chunks WHERE `+where,
+		append([]any{now, by}, args...)...); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`DELETE FROM chunks WHERE `+where, args...)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
-	return n, nil
+	return n, tx.Commit()
 }
 
-// Delete removes one chunk by id. Reports whether it existed.
-func (s *Store) Delete(id int64) (bool, error) {
-	res, err := s.db.Exec(`DELETE FROM chunks WHERE id = ?`, id)
+// Trashed is a forgotten memory still in the trash.
+type Trashed struct {
+	ID        int64
+	Text      string
+	Source    string
+	Created   time.Time
+	DeletedAt time.Time
+	DeletedBy string
+}
+
+// Trash lists the trash, most recently forgotten first.
+func (s *Store) Trash() ([]Trashed, error) {
+	rows, err := s.db.Query(`SELECT id, text, source, created, deleted_at, deleted_by FROM trash ORDER BY deleted_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Trashed
+	for rows.Next() {
+		var t Trashed
+		var created, at float64
+		if err := rows.Scan(&t.ID, &t.Text, &t.Source, &created, &at, &t.DeletedBy); err != nil {
+			return nil, err
+		}
+		t.Created = time.Unix(0, int64(created*1e9))
+		t.DeletedAt = time.Unix(0, int64(at*1e9))
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Restore moves a chunk back from the trash, with its old id. Reports
+// whether it was in the trash.
+func (s *Store) Restore(id int64, by string) (bool, error) {
+	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO chunks (id, text, source, tags, created, model, dim, vector)
+		SELECT id, text, source, tags, created, model, dim, vector FROM trash WHERE id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	now := float64(time.Now().UnixNano()) / 1e9
+	if _, err := tx.Exec(`INSERT INTO forget_log (at, action, chunk_id, source, preview, by)
+		SELECT ?, 'restored', id, source, substr(text, 1, ?), ? FROM trash WHERE id = ?`, now, previewLen, by, id); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM trash WHERE id = ?`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// PurgeTrash deletes for good what was forgotten more than TrashDays
+// before now. The log keeps a line for each.
+func (s *Store) PurgeTrash(now time.Time) (int64, error) {
+	cutoff := float64(now.Add(-TrashDays*24*time.Hour).UnixNano()) / 1e9
+	at := float64(now.UnixNano()) / 1e9
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO forget_log (at, action, chunk_id, source, preview, by)
+		SELECT ?, 'purged', id, source, substr(text, 1, ?), '' FROM trash WHERE deleted_at < ?`, at, previewLen, cutoff); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`DELETE FROM trash WHERE deleted_at < ?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
 	n, _ := res.RowsAffected()
-	return n > 0, nil
+	return n, tx.Commit()
+}
+
+// LogEntry is one line of the forget log.
+type LogEntry struct {
+	At      time.Time
+	Action  string // forgot, restored, purged
+	ChunkID int64
+	Source  string
+	Preview string
+	By      string
+}
+
+// ForgetLog returns the newest log lines first.
+func (s *Store) ForgetLog(limit int) ([]LogEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`SELECT at, action, chunk_id, source, preview, by FROM forget_log ORDER BY at DESC, rowid DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LogEntry
+	for rows.Next() {
+		var e LogEntry
+		var at float64
+		if err := rows.Scan(&at, &e.Action, &e.ChunkID, &e.Source, &e.Preview, &e.By); err != nil {
+			return nil, err
+		}
+		e.At = time.Unix(0, int64(at*1e9))
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // Recent lists the newest chunks, across every embedding model (a

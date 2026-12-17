@@ -79,6 +79,20 @@ Each memory keeps its source and date. The server skips text it
 already has, so pushing again only sends what's new. The wiki tier
 isn't pushed: it's plain markdown, copy its folder if you want it.
 
+### Checking the wiring
+
+`memport doctor` reads the Claude Code hooks and MCP entry and Hermes's
+plugin and MCP entry, and says which store each uses (failing if they
+differ), whether each runs the current build, whether each server
+answers, its embedder, stale embeddings, queued captures, token file
+permissions and token scope. Hooks and the Hermes plugin only need a
+**capture** token; the MCP server needs a **full** one.
+
+While the server can't be reached, remote captures wait in
+`~/.local/state/memport/spool/` (scrubbed, mode 600) and go with the
+next capture that gets through. Remote recall also searches the wiki
+on the machine (`MEMPORT_WIKI_PATH`), so notes stay local.
+
 ## Embeddings on the server
 
 `deploy/compose.hosted.yml` runs Ollama next to memport (no published

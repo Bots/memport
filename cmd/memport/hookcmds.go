@@ -16,6 +16,7 @@ import (
 	"github.com/Bots/memport/integrations"
 	"github.com/Bots/memport/internal/hooks"
 	"github.com/Bots/memport/internal/memory"
+	"github.com/Bots/memport/internal/vectorstore"
 )
 
 // ---- recent / forget / pause --------------------------------------
@@ -64,11 +65,11 @@ func cmdForget(args []string) {
 	mem := mustOpen(*rootArg)
 	defer mem.Close()
 	if *source != "" {
-		n, err := mem.ForgetSource(*source)
+		n, err := mem.ForgetSourceBy(*source, "cli")
 		if err != nil {
 			fail(err)
 		}
-		fmt.Printf("forgot %d memories from %s\n", n, *source)
+		fmt.Printf("forgot %d memories from %s (in the trash for %d days: memport trash)\n", n, *source, vectorstore.TrashDays)
 	}
 	missing := false
 	for _, a := range fs.Args() {
@@ -76,12 +77,12 @@ func cmdForget(args []string) {
 		if err != nil {
 			fail(fmt.Errorf("not a memory id: %q", a))
 		}
-		ok, err := mem.Forget(id)
+		ok, err := mem.ForgetBy(id, "cli")
 		if err != nil {
 			fail(err)
 		}
 		if ok {
-			fmt.Printf("forgot #%d\n", id)
+			fmt.Printf("forgot #%d (restore within %d days: memport restore %d)\n", id, vectorstore.TrashDays, id)
 		} else {
 			fmt.Fprintf(os.Stderr, "memport: no memory #%d\n", id)
 			missing = true
@@ -90,6 +91,137 @@ func cmdForget(args []string) {
 	if missing {
 		os.Exit(1)
 	}
+}
+
+// cmdPrune applies the current capture filters to stored captures, on
+// a local root or (with --remote, or MEMPORT_REMOTE) a server.
+func cmdPrune(args []string) {
+	fs := flag.NewFlagSet("prune", flag.ExitOnError)
+	rootArg := fs.String("root", "", "memory root dir (default: $MEMPORT_HOME or ~/.memport)")
+	remote := fs.String("remote", os.Getenv("MEMPORT_REMOTE"), "memport-web server URL (env MEMPORT_REMOTE)")
+	tokenFile := fs.String("token-file", os.Getenv("MEMPORT_TOKEN_FILE"), "file holding a full-access API token (env MEMPORT_TOKEN_FILE)")
+	dryRun := fs.Bool("dry-run", false, "list what would go, change nothing")
+	parseFlags(fs, args)
+	var pruned []hooks.Pruned
+	where := ""
+	if *remote != "" && *rootArg == "" {
+		r, err := hooks.LoadRemote(*remote, *tokenFile)
+		if err != nil {
+			fail(err)
+		}
+		r.SetTimeout(2 * time.Minute)
+		if pruned, err = r.Prune(*dryRun); err != nil {
+			fail(err)
+		}
+		where = *remote
+	} else {
+		root := *rootArg
+		if root == "" {
+			root = defaultRoot()
+		}
+		mem := mustOpen(root)
+		defer mem.Close()
+		var err error
+		if pruned, err = hooks.Prune(mem, *dryRun); err != nil {
+			fail(err)
+		}
+		where = root
+	}
+	for _, p := range pruned {
+		fmt.Printf("#%d  %s  (%s)\n    %s\n", p.ID, p.Reason, p.Source, p.Preview)
+	}
+	switch {
+	case len(pruned) == 0:
+		fmt.Printf("nothing to prune on %s\n", where)
+	case *dryRun:
+		fmt.Printf("would move %d captures on %s to the trash (run without --dry-run to do it)\n", len(pruned), where)
+	default:
+		fmt.Printf("moved %d captures on %s to the trash (restorable for %d days)\n", len(pruned), where, vectorstore.TrashDays)
+	}
+}
+
+// cmdTrash lists forgotten memories that can still be restored, and
+// with --log the forget log.
+func cmdTrash(args []string) {
+	fs := flag.NewFlagSet("trash", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	showLog := fs.Bool("log", false, "show the forget log (forgets, restores, purges) instead")
+	parseFlags(fs, args)
+	mem := mustOpen(*rootArg)
+	defer mem.Close()
+	if *showLog {
+		entries, err := mem.ForgetLog(100)
+		if err != nil {
+			fail(err)
+		}
+		for _, e := range entries {
+			by := ""
+			if e.By != "" {
+				by = " by " + e.By
+			}
+			fmt.Printf("%s  %-8s #%d%s  %s\n    %s\n", e.At.Format("2006-01-02 15:04"), e.Action, e.ChunkID, by, e.Source, oneLine(e.Preview, 100))
+		}
+		return
+	}
+	items, err := mem.Trash()
+	if err != nil {
+		fail(err)
+	}
+	if len(items) == 0 {
+		fmt.Println("the trash is empty")
+		return
+	}
+	for _, t := range items {
+		by := ""
+		if t.DeletedBy != "" {
+			by = " by " + t.DeletedBy
+		}
+		fmt.Printf("#%d  forgotten %s%s  (%s)\n    %s\n", t.ID, t.DeletedAt.Format("2006-01-02 15:04"), by, t.Source, oneLine(t.Text, 160))
+	}
+	fmt.Printf("restore with: memport restore <id>  (each is deleted for good %d days after it was forgotten)\n", vectorstore.TrashDays)
+}
+
+func cmdRestore(args []string) {
+	fs := flag.NewFlagSet("restore", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir")
+	parseFlags(fs, args)
+	if fs.NArg() == 0 {
+		fail(fmt.Errorf("usage: memport restore <id>...   (ids: memport trash)"))
+	}
+	mem := mustOpen(*rootArg)
+	defer mem.Close()
+	missing := false
+	for _, a := range fs.Args() {
+		id, err := strconv.ParseInt(strings.TrimPrefix(a, "#"), 10, 64)
+		if err != nil {
+			fail(fmt.Errorf("not a memory id: %q", a))
+		}
+		ok, err := mem.Restore(id, "cli")
+		if err != nil {
+			fail(err)
+		}
+		if ok {
+			fmt.Printf("restored #%d\n", id)
+		} else {
+			fmt.Fprintf(os.Stderr, "memport: #%d isn't in the trash\n", id)
+			missing = true
+		}
+	}
+	if missing {
+		os.Exit(1)
+	}
+}
+
+// oneLine squeezes whitespace and cuts s to about n bytes.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && (s[n]&0xC0) == 0x80 {
+		n--
+	}
+	return s[:n] + "..."
 }
 
 func cmdPause(args []string, paused bool) {
@@ -169,6 +301,7 @@ func backendFlags(fs *flag.FlagSet) func() hookBackend {
 			if err != nil {
 				hookFail(err)
 			}
+			r.SetWiki(os.Getenv("MEMPORT_WIKI_PATH")) // this machine's notes, next to the server's memories
 			return remoteBackend{r}
 		}
 		mem, err := openMem(*rootArg)
@@ -325,6 +458,11 @@ func cmdHooks(args []string) {
 				fail(fmt.Errorf("connection check failed: %w", err))
 			}
 			fmt.Printf("connected to %s\n", strings.TrimRight(*remote, "/"))
+			// a full token can read and delete everything; hooks only
+			// capture and recall, which a capture token covers
+			if _, err := r.Stats(); err == nil {
+				fmt.Println("note: this is a full token. Hooks only need a capture token (Account page, scope \"capture\"),\n      which can't read or delete your memory if this machine or file leaks.")
+			}
 		}
 		target = hooks.Target{Remote: strings.TrimRight(*remote, "/"), TokenFile: tf}
 	}

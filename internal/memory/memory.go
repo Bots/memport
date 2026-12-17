@@ -156,9 +156,18 @@ func (m *PortableMemory) Remember(text, source string) (RememberResult, error) {
 	if len(chunks) == 0 {
 		return RememberResult{Stored: false, Reason: "already stored", Redacted: scrubbed.Kinds}, nil
 	}
-	if _, err := m.Vector.AddMany(chunks, source, ""); err != nil {
+	ids, skipped, err := m.Vector.AddManyNew(chunks, source, "")
+	if err != nil {
 		return RememberResult{}, fmt.Errorf("memory: embed/store: %w", err)
 	}
+	if len(ids) == 0 {
+		var of int64
+		for _, id := range skipped {
+			of = id
+		}
+		return RememberResult{Stored: false, Reason: fmt.Sprintf("already stored (near copy of #%d)", of), Redacted: scrubbed.Kinds}, nil
+	}
+	chunks = chunks[:len(ids)] // count what was stored
 	// Catch up a few chunks saved under another model (say, while Ollama
 	// was down), so they rank properly again without a manual reembed.
 	// Never toward the hash fallback: that would throw away real vectors.
@@ -196,16 +205,36 @@ func (m *PortableMemory) SetCapturePaused(paused bool) error {
 	return nil
 }
 
-// Forget deletes one vector chunk by id (ids show in Recent, the
-// CLI's `memport recent` and the web UI). Reports whether it existed.
-func (m *PortableMemory) Forget(id int64) (bool, error) {
-	return m.Vector.Delete(id)
+// Forget moves one vector chunk to the trash by id (ids show in Recent,
+// the CLI's `memport recent` and the web UI), restorable for
+// vectorstore.TrashDays. Reports whether it existed.
+func (m *PortableMemory) Forget(id int64) (bool, error) { return m.ForgetBy(id, "") }
+
+// ForgetBy is Forget, noting who asked ("web", a token's name, "cli").
+func (m *PortableMemory) ForgetBy(id int64, by string) (bool, error) {
+	return m.Vector.DeleteBy(id, by)
 }
 
-// ForgetSource deletes every vector chunk stored under source, e.g.
-// one whole agent session ("hook:claude-code:<session>").
+// ForgetSource moves every vector chunk stored under source to the
+// trash, e.g. one whole agent session ("hook:claude-code:<session>").
 func (m *PortableMemory) ForgetSource(source string) (int64, error) {
-	return m.Vector.DeleteSource(source)
+	return m.ForgetSourceBy(source, "")
+}
+
+// ForgetSourceBy is ForgetSource, noting who asked.
+func (m *PortableMemory) ForgetSourceBy(source, by string) (int64, error) {
+	return m.Vector.DeleteSourceBy(source, by)
+}
+
+// Trash lists forgotten memories that can still be restored.
+func (m *PortableMemory) Trash() ([]vectorstore.Trashed, error) { return m.Vector.Trash() }
+
+// Restore brings a forgotten memory back from the trash.
+func (m *PortableMemory) Restore(id int64, by string) (bool, error) { return m.Vector.Restore(id, by) }
+
+// ForgetLog lists recent forgets, restores and purges, newest first.
+func (m *PortableMemory) ForgetLog(limit int) ([]vectorstore.LogEntry, error) {
+	return m.Vector.ForgetLog(limit)
 }
 
 // Recent lists the newest stored chunks, newest first: what has been

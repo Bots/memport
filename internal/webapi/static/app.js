@@ -16,6 +16,7 @@ const routes = {
   "#/captured": { title: "Captured", render: renderCaptured },
   "#/recall": { title: "Recall", render: renderRecall },
   "#/remember": { title: "Remember", render: renderRemember },
+  "#/trash": { title: "Trash", render: renderTrash },
   "#/wiki": { title: "Wiki", render: renderWikiList },
   "#/review": { title: "Review", render: renderReview },
   "#/account": { title: "Account", render: renderAccount },
@@ -108,6 +109,14 @@ function relTime(unixSeconds) {
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
+}
+
+// relIn says how long until a future time: "in 6d", "in 3h".
+function relIn(unixSeconds) {
+  const s = unixSeconds - Date.now() / 1000;
+  if (s <= 3600) return "within the hour";
+  if (s < 86400) return `in ${Math.floor(s / 3600)}h`;
+  return `in ${Math.floor(s / 86400)}d`;
 }
 
 function parseHash() {
@@ -458,7 +467,7 @@ async function renderCaptured(params) {
       }));
       list.querySelectorAll("[data-forget-source]").forEach((btn) => btn.addEventListener("click", async () => {
         const src = btn.dataset.forgetSource;
-        if (!confirm(`Forget every memory from ${src}? This can't be undone.`)) return;
+        if (!confirm(`Forget every memory from ${src}? They go to the Trash, where you can restore them for 7 days.`)) return;
         btn.disabled = true;
         try {
           await sendJSON("DELETE", "/api/memories?" + new URLSearchParams({ source: src }));
@@ -482,6 +491,65 @@ async function renderCaptured(params) {
   });
   loadBar();
   load(source);
+}
+
+// ---------- trash ----------
+
+// Forgotten memories wait here for a week before they're gone for good,
+// with a log of who forgot what: a stray click or an agent's forget can
+// be undone, and nothing disappears without a trace.
+async function renderTrash() {
+  app.innerHTML = `
+    <div class="page-head"><h1>Trash</h1><span class="muted mono" id="trash-count"></span></div>
+    <p class="muted">Forgotten memories stay here for 7 days, then they're deleted for good.</p>
+    <div id="trash-list" aria-live="polite">${loading("loading...")}</div>
+    <h2>Forget log</h2>
+    <div id="forget-log">${loading("loading...")}</div>`;
+
+  async function load() {
+    const list = document.getElementById("trash-list");
+    try {
+      const { trash } = await api("/api/trash");
+      document.getElementById("trash-count").textContent = trash.length ? `${trash.length} restorable` : "";
+      list.innerHTML = trash.length ? trash.map((m) => `
+        <article class="card mem-item" data-id="${m.id}">
+          <div class="mem-meta mono">
+            <span>forgotten ${escapeHtml(relTime(m.deleted_at))}${m.deleted_by ? " by " + escapeHtml(m.deleted_by) : ""}</span>
+            <span>${escapeHtml(m.source)}</span>
+            <span class="muted">#${m.id}</span>
+          </div>
+          <p class="mem-text">${escapeHtml(m.text)}</p>
+          <div class="mem-actions">
+            <button type="button" class="link-btn" data-restore="${m.id}">restore</button>
+            <span class="muted">gone for good ${escapeHtml(relIn(m.purge_at))}</span>
+          </div>
+        </article>`).join("") : emptyState("The trash is empty.", "Forgotten memories show up here for 7 days.");
+      list.querySelectorAll("[data-restore]").forEach((btn) => btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          await sendJSON("POST", `/api/trash/${btn.dataset.restore}/restore`, {});
+          load();
+          refreshShell();
+        } catch (e) {
+          btn.disabled = false;
+          btn.title = e.message;
+          btn.textContent = "retry restore";
+        }
+      }));
+    } catch (e) {
+      list.innerHTML = errorBox(e);
+    }
+    const logEl = document.getElementById("forget-log");
+    try {
+      const { log } = await api("/api/forget-log");
+      logEl.innerHTML = log.length ? `<div class="card"><ul class="forget-log mono">${log.map((l) => `
+        <li>${escapeHtml(relTime(l.at))} &middot; ${escapeHtml(l.action)} #${l.id}${l.by ? " by " + escapeHtml(l.by) : ""} &middot; <span class="muted">${escapeHtml(l.source)}</span><br><span class="muted">${escapeHtml(l.preview)}</span></li>`).join("")}</ul></div>`
+        : emptyState("Nothing forgotten yet.", "");
+    } catch (e) {
+      logEl.innerHTML = errorBox(e);
+    }
+  }
+  load();
 }
 
 // ---------- wiki ----------

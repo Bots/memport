@@ -15,6 +15,7 @@ import (
 
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/redact"
+	"github.com/Bots/memport/internal/wiki"
 )
 
 // Remote sends hook captures and recalls to a memport-web server
@@ -23,6 +24,35 @@ type Remote struct {
 	base  string
 	token string
 	http  *http.Client
+	spool string // queued captures, see spool.go ("" = no queue)
+	// wiki is this machine's wiki (MEMPORT_WIKI_PATH), searched next to
+	// the server: notes stay on the machine that has them.
+	wiki *wiki.Store
+}
+
+// SetWiki adds a local wiki folder to recall. A path that isn't an
+// existing folder is ignored: nothing is created on this machine.
+func (r *Remote) SetWiki(path string) {
+	if path == "" {
+		return
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		return
+	}
+	if w, err := wiki.Open(path, ""); err == nil {
+		r.wiki = w
+	}
+}
+
+func (r *Remote) localWiki(query string) []wiki.SearchResult {
+	if r.wiki == nil {
+		return nil
+	}
+	m, err := r.wiki.Search(query)
+	if err != nil {
+		return nil
+	}
+	return m
 }
 
 // LoadRemote checks the server URL and reads the token file. Plain
@@ -47,7 +77,7 @@ func LoadRemote(rawURL, tokenFile string) (*Remote, error) {
 	if !strings.HasPrefix(token, "mp_") || len(token) > 100 || strings.ContainsAny(token, " \n\t") {
 		return nil, fmt.Errorf("%s doesn't hold a memport API token (they start with mp_)", tokenFile)
 	}
-	return &Remote{base: u.String(), token: token, http: &http.Client{Timeout: 8 * time.Second}}, nil
+	return &Remote{base: u.String(), token: token, http: &http.Client{Timeout: 8 * time.Second}, spool: DefaultSpoolDir(u.String())}, nil
 }
 
 // TokenFileTooOpen reports a token file others on this machine can read.
@@ -126,6 +156,15 @@ func (r *Remote) Remember(text, source string) (memory.RememberResult, error) {
 func (r *Remote) Recall(query string, topK int) (memory.RecallResult, error) {
 	var out memory.RecallResult
 	err := r.post("/api/recall", map[string]any{"q": query, "k": topK}, &out)
+	if local := r.localWiki(query); len(local) > 0 {
+		if len(local) > topK {
+			local = local[:topK]
+		}
+		out.WikiMatches = local // the server keeps no wiki for this machine's notes
+		if out.Query == "" {
+			out.Query = query
+		}
+	}
 	return out, err
 }
 
@@ -150,6 +189,20 @@ func (r *Remote) Import(mems []memory.ExportMemory) (memory.ImportResult, error)
 	return out, err
 }
 
+// Prune runs memport's capture filters over the server's stored
+// captures; see Prune.
+func (r *Remote) Prune(dryRun bool) ([]Pruned, error) {
+	var out struct {
+		Pruned []Pruned `json:"pruned"`
+	}
+	err := r.post("/api/prune", map[string]bool{"dry_run": dryRun}, &out)
+	return out.Pruned, err
+}
+
+// SetSpoolDir sets where captures queue while the server is down; ""
+// turns the queue off.
+func (r *Remote) SetSpoolDir(dir string) { r.spool = dir }
+
 // SetTimeout changes the per-request timeout (8s by default, sized for
 // hooks that must not hold up an agent).
 func (r *Remote) SetTimeout(d time.Duration) { r.http.Timeout = d }
@@ -165,7 +218,7 @@ func (r *Remote) Stats() (memory.Stats, error) {
 // then sends the text. The server applies pause, size and redaction
 // rules again.
 func (r *Remote) Capture(text, source string) (CaptureResult, error) {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(StripPastes(text))
 	if len(text) < minCaptureChars {
 		return CaptureResult{Skipped: "trivial"}, nil
 	}
@@ -179,7 +232,16 @@ func (r *Remote) Capture(text, source string) (CaptureResult, error) {
 		Redacted []string `json:"redacted"`
 	}
 	err := r.post("/api/hook/capture", map[string]string{"text": scrubbed.Text, "source": source}, &out)
-	return CaptureResult{Stored: out.Stored, Skipped: out.Skipped, Redacted: append(scrubbed.Kinds, out.Redacted...)}, err
+	res := CaptureResult{Stored: out.Stored, Skipped: out.Skipped, Redacted: append(scrubbed.Kinds, out.Redacted...)}
+	if err != nil {
+		// server unreachable or failing: keep the turn for a later capture
+		if retryable(err) && r.enqueue(scrubbed.Text, source) == nil {
+			return CaptureResult{Skipped: "queued: " + err.Error(), Redacted: scrubbed.Kinds}, nil
+		}
+		return res, err
+	}
+	r.Flush()
+	return res, nil
 }
 
 func (r *Remote) RecallContext(query string, topK int, minScore float32) (string, error) {
@@ -191,7 +253,14 @@ func (r *Remote) RecallContext(query string, topK int, minScore float32) (string
 		Context string `json:"context"`
 	}
 	err := r.post("/api/hook/recall", map[string]any{"prompt": query, "k": topK, "min_score": minScore}, &out)
-	return out.Context, err
+	lines := wikiLines(r.localWiki(query))
+	if len(lines) == 0 {
+		return out.Context, err
+	}
+	if strings.TrimSpace(out.Context) == "" {
+		return recallHeader + strings.Join(lines, "\n"), nil // the wiki still helps when the server can't
+	}
+	return strings.TrimRight(out.Context, "\n") + "\n" + strings.Join(lines, "\n"), err
 }
 
 // Check makes one harmless recall, to prove the URL and token work.

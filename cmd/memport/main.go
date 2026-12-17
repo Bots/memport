@@ -142,6 +142,14 @@ func main() {
 
 	case "push":
 		cmdPush(rest)
+	case "prune":
+		cmdPrune(rest)
+	case "doctor":
+		cmdDoctor(rest)
+	case "trash":
+		cmdTrash(rest)
+	case "restore":
+		cmdRestore(rest)
 	case "recent":
 		cmdRecent(rest)
 	case "forget":
@@ -189,6 +197,11 @@ usage:
   memport --version
   memport export <path> [--root PATH]
   memport push --remote URL --token-file FILE [--root PATH] [--dry-run]
+  memport doctor                           check how agents here reach memport
+  memport prune [--dry-run] [--root PATH | --remote URL --token-file FILE]
+                                           trash old captures today's filters would skip
+  memport trash [--log] [--root PATH]      forgotten memories, restorable for 7 days
+  memport restore <id>... [--root PATH]
 
 automatic memory (agents call these; you run install once):
   memport hooks install|uninstall claude-code [--settings FILE] [--root PATH] [--dry-run]
