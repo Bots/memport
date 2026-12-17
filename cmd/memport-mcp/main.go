@@ -63,7 +63,7 @@ func toolForget(ctx context.Context, req *mcp.CallToolRequest, in forgetInput) (
 	}
 	res := forgetResult{Forgotten: []int64{}}
 	for _, id := range in.IDs {
-		ok, err := mem.Forget(id)
+		ok, err := mem.Forget(id, "mcp")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -177,7 +177,7 @@ func main() {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "memport_forget",
-		Description: "Delete memories by id (the #numbers memport_recall shows). Only when the user asks to forget something.",
+		Description: "Forget memories by id (the #numbers memport_recall shows). They go to the trash, restorable for 7 days on the web app's Trash page. Only when the user asks to forget something.",
 	}, toolForget)
 
 	mcp.AddTool(server, &mcp.Tool{

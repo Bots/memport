@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Bots/memport/internal/hooks"
 	"github.com/Bots/memport/internal/memory"
@@ -28,6 +29,9 @@ type Tenant struct {
 	// Hosted hides server-side details (filesystem paths) from
 	// responses.
 	Hosted bool
+	// Actor says who is asking, for the forget log: "web" for a browser
+	// session, `token "<name>"` for an API token.
+	Actor string
 }
 
 type tenantFunc func(w http.ResponseWriter, r *http.Request, t *Tenant)
@@ -53,6 +57,9 @@ var tenantRoutes = []struct {
 	{"POST /api/reembed", apiReembed},
 	{"GET /api/export", apiExport},
 	{"POST /api/import", apiImport},
+	{"GET /api/trash", apiTrash},
+	{"POST /api/trash/{id}/restore", apiRestore},
+	{"GET /api/forget-log", apiForgetLog},
 	{"POST /api/hook/capture", apiHookCapture},
 	{"POST /api/hook/recall", apiHookRecall},
 }
@@ -280,7 +287,7 @@ func apiMemoryForget(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		writeErr(w, http.StatusBadRequest, errors.New("bad memory id"))
 		return
 	}
-	ok, err := t.Mem.Forget(id)
+	ok, err := t.Mem.ForgetBy(id, t.actor())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -289,8 +296,82 @@ func apiMemoryForget(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		writeErr(w, http.StatusNotFound, errors.New("no such memory"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "restorable_days": vectorstore.TrashDays})
 }
+
+func (t *Tenant) actor() string {
+	if t.Actor == "" {
+		return "web"
+	}
+	return t.Actor
+}
+
+// trashItem is one forgotten memory, as the API shows it.
+type trashItem struct {
+	ID        int64   `json:"id"`
+	Text      string  `json:"text"`
+	Source    string  `json:"source"`
+	Created   float64 `json:"created"`
+	DeletedAt float64 `json:"deleted_at"`
+	DeletedBy string  `json:"deleted_by"`
+	PurgeAt   float64 `json:"purge_at"`
+}
+
+func apiTrash(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	items, err := t.Mem.Trash()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := []trashItem{}
+	for _, it := range items {
+		out = append(out, trashItem{ID: it.ID, Text: it.Text, Source: it.Source,
+			Created: unix(it.Created), DeletedAt: unix(it.DeletedAt), DeletedBy: it.DeletedBy,
+			PurgeAt: unix(it.DeletedAt.Add(vectorstore.TrashDays * 24 * time.Hour))})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trash": out, "days": vectorstore.TrashDays})
+}
+
+func apiRestore(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("bad memory id"))
+		return
+	}
+	ok, err := t.Mem.Restore(id, t.actor())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if !ok {
+		writeErr(w, http.StatusNotFound, errors.New("not in the trash (restorable for 7 days after forgetting)"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"restored": true})
+}
+
+func apiForgetLog(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	entries, err := t.Mem.ForgetLog(200)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	type line struct {
+		At      float64 `json:"at"`
+		Action  string  `json:"action"`
+		ID      int64   `json:"id"`
+		Source  string  `json:"source"`
+		Preview string  `json:"preview"`
+		By      string  `json:"by"`
+	}
+	out := []line{}
+	for _, e := range entries {
+		out = append(out, line{unix(e.At), e.Action, e.ChunkID, e.Source, e.Preview, e.By})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"log": out})
+}
+
+func unix(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }
 
 // MemoriesForgetSource deletes everything stored under one exact
 // source (?source=...), e.g. a whole agent session.
@@ -300,7 +381,7 @@ func apiMemoriesForgetSource(w http.ResponseWriter, r *http.Request, t *Tenant) 
 		writeErr(w, http.StatusBadRequest, errors.New("source is required"))
 		return
 	}
-	n, err := t.Mem.ForgetSource(source)
+	n, err := t.Mem.ForgetSourceBy(source, t.actor())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

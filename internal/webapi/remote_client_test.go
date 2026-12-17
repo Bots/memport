@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -93,5 +94,38 @@ func TestRemoteImportKeepsSourceAndDate(t *testing.T) {
 		if strings.Contains(h.Text, "ghp_") {
 			t.Fatalf("secret stored: %q", h.Text)
 		}
+	}
+}
+
+// Forgetting through an API token lands in the trash with the token's
+// name, and the web session can restore it.
+func TestForgetByTokenIsLoggedAndRestorable(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	full, _ := e.newToken(e.cb, "laptop", "full")
+	srv := httptest.NewServer(e.h)
+	defer srv.Close()
+	tf := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(tf, []byte(full), 0o600)
+	r, _ := hooks.LoadRemote(srv.URL, tf)
+	r.Remember("The office wifi network is Gantry-5G.", "web")
+	rec, _ := r.Recall("office wifi", 1)
+	id := rec.VectorHits[0].ID
+	if ok, err := r.Forget(id); err != nil || !ok {
+		t.Fatalf("forget: %v %v", ok, err)
+	}
+	w := e.do(e.cb, "GET", "/api/trash", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deleted_by":"token \"laptop\""`) {
+		t.Fatalf("trash: %d %s", w.Code, w.Body)
+	}
+	w = e.do(e.cb, "POST", fmt.Sprintf("/api/trash/%d/restore", id), "{}")
+	if w.Code != 200 {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if rec, _ := r.Recall("office wifi", 1); len(rec.VectorHits) == 0 || rec.VectorHits[0].ID != id {
+		t.Fatalf("not restored: %+v", rec)
+	}
+	w = e.do(e.cb, "GET", "/api/forget-log", "")
+	if !strings.Contains(w.Body.String(), `"action":"restored"`) || !strings.Contains(w.Body.String(), `"by":"web"`) {
+		t.Fatalf("log: %s", w.Body)
 	}
 }

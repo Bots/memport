@@ -123,3 +123,11 @@ func (s *Store) TokenUser(token string) (*User, string, error) {
 	}
 	return u, scope, nil
 }
+
+// TokenName is the name a token was given when it was made, or "" for
+// an unknown token. For logs ("forgotten by token \"laptop\"").
+func (s *Store) TokenName(token string) string {
+	var name string
+	_ = s.db.QueryRow(`SELECT name FROM api_tokens WHERE token_hash = ?`, hashToken(token)).Scan(&name)
+	return name
+}

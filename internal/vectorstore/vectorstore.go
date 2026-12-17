@@ -50,6 +50,28 @@ CREATE TABLE IF NOT EXISTS chunks (
     vector  BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_source ON chunks(source);
+-- forgotten chunks wait here, restorable, until purged (TrashDays)
+CREATE TABLE IF NOT EXISTS trash (
+    id         INTEGER PRIMARY KEY,
+    text       TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    tags       TEXT NOT NULL DEFAULT '',
+    created    REAL NOT NULL,
+    model      TEXT NOT NULL,
+    dim        INTEGER NOT NULL,
+    vector     BLOB NOT NULL,
+    deleted_at REAL NOT NULL,
+    deleted_by TEXT NOT NULL DEFAULT ''
+);
+-- every forget, restore and purge, kept after the text is gone
+CREATE TABLE IF NOT EXISTS forget_log (
+    at       REAL NOT NULL,
+    action   TEXT NOT NULL,
+    chunk_id INTEGER NOT NULL,
+    source   TEXT NOT NULL,
+    preview  TEXT NOT NULL,
+    by       TEXT NOT NULL DEFAULT ''
+);
 `
 
 type Store struct {
@@ -69,7 +91,12 @@ func Open(path string, embedder embeddings.Embedder) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("vectorstore: schema: %w", err)
 	}
-	return &Store{db: db, embedder: embedder}, nil
+	st := &Store{db: db, embedder: embedder}
+	if _, err := st.PurgeTrash(time.Now()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("vectorstore: purge trash: %w", err)
+	}
+	return st, nil
 }
 
 func encodeVector(v []float32) []byte {
@@ -320,23 +347,168 @@ func cosine(a, b []float32, bNorm float32) float32 {
 	return float32(dot) / (aNorm * bNorm)
 }
 
+// DeleteSource moves every chunk stored under source to the trash.
 func (s *Store) DeleteSource(source string) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM chunks WHERE source = ?`, source)
+	return s.trashWhere(`source = ?`, []any{source}, "")
+}
+
+// DeleteSourceBy is DeleteSource, noting who asked (for the log).
+func (s *Store) DeleteSourceBy(source, by string) (int64, error) {
+	return s.trashWhere(`source = ?`, []any{source}, by)
+}
+
+// Delete moves one chunk to the trash. Reports whether it existed.
+func (s *Store) Delete(id int64) (bool, error) { return s.DeleteBy(id, "") }
+
+// DeleteBy is Delete, noting who asked (for the log).
+func (s *Store) DeleteBy(id int64, by string) (bool, error) {
+	n, err := s.trashWhere(`id = ?`, []any{id}, by)
+	return n > 0, err
+}
+
+// TrashDays is how long a forgotten memory can be restored.
+const TrashDays = 7
+
+// previewLen: how much of a forgotten memory the log keeps, enough to
+// tell what it was after the text itself is purged.
+const previewLen = 80
+
+func (s *Store) trashWhere(where string, args []any, by string) (int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	now := float64(time.Now().UnixNano()) / 1e9
+	if _, err := tx.Exec(`INSERT INTO forget_log (at, action, chunk_id, source, preview, by)
+		SELECT ?, 'forgot', id, source, substr(text, 1, ?), ? FROM chunks WHERE `+where,
+		append([]any{now, previewLen, by}, args...)...); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO trash (id, text, source, tags, created, model, dim, vector, deleted_at, deleted_by)
+		SELECT id, text, source, tags, created, model, dim, vector, ?, ? FROM chunks WHERE `+where,
+		append([]any{now, by}, args...)...); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`DELETE FROM chunks WHERE `+where, args...)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
-	return n, nil
+	return n, tx.Commit()
 }
 
-// Delete removes one chunk by id. Reports whether it existed.
-func (s *Store) Delete(id int64) (bool, error) {
-	res, err := s.db.Exec(`DELETE FROM chunks WHERE id = ?`, id)
+// Trashed is a forgotten memory still in the trash.
+type Trashed struct {
+	ID        int64
+	Text      string
+	Source    string
+	Created   time.Time
+	DeletedAt time.Time
+	DeletedBy string
+}
+
+// Trash lists the trash, most recently forgotten first.
+func (s *Store) Trash() ([]Trashed, error) {
+	rows, err := s.db.Query(`SELECT id, text, source, created, deleted_at, deleted_by FROM trash ORDER BY deleted_at DESC, id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Trashed
+	for rows.Next() {
+		var t Trashed
+		var created, at float64
+		if err := rows.Scan(&t.ID, &t.Text, &t.Source, &created, &at, &t.DeletedBy); err != nil {
+			return nil, err
+		}
+		t.Created = time.Unix(0, int64(created*1e9))
+		t.DeletedAt = time.Unix(0, int64(at*1e9))
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Restore moves a chunk back from the trash, with its old id. Reports
+// whether it was in the trash.
+func (s *Store) Restore(id int64, by string) (bool, error) {
+	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO chunks (id, text, source, tags, created, model, dim, vector)
+		SELECT id, text, source, tags, created, model, dim, vector FROM trash WHERE id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	now := float64(time.Now().UnixNano()) / 1e9
+	if _, err := tx.Exec(`INSERT INTO forget_log (at, action, chunk_id, source, preview, by)
+		SELECT ?, 'restored', id, source, substr(text, 1, ?), ? FROM trash WHERE id = ?`, now, previewLen, by, id); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM trash WHERE id = ?`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// PurgeTrash deletes for good what was forgotten more than TrashDays
+// before now. The log keeps a line for each.
+func (s *Store) PurgeTrash(now time.Time) (int64, error) {
+	cutoff := float64(now.Add(-TrashDays*24*time.Hour).UnixNano()) / 1e9
+	at := float64(now.UnixNano()) / 1e9
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO forget_log (at, action, chunk_id, source, preview, by)
+		SELECT ?, 'purged', id, source, substr(text, 1, ?), '' FROM trash WHERE deleted_at < ?`, at, previewLen, cutoff); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`DELETE FROM trash WHERE deleted_at < ?`, cutoff)
+	if err != nil {
+		return 0, err
+	}
 	n, _ := res.RowsAffected()
-	return n > 0, nil
+	return n, tx.Commit()
+}
+
+// LogEntry is one line of the forget log.
+type LogEntry struct {
+	At      time.Time
+	Action  string // forgot, restored, purged
+	ChunkID int64
+	Source  string
+	Preview string
+	By      string
+}
+
+// ForgetLog returns the newest log lines first.
+func (s *Store) ForgetLog(limit int) ([]LogEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.Query(`SELECT at, action, chunk_id, source, preview, by FROM forget_log ORDER BY at DESC, rowid DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LogEntry
+	for rows.Next() {
+		var e LogEntry
+		var at float64
+		if err := rows.Scan(&at, &e.Action, &e.ChunkID, &e.Source, &e.Preview, &e.By); err != nil {
+			return nil, err
+		}
+		e.At = time.Unix(0, int64(at*1e9))
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // Recent lists the newest chunks, across every embedding model (a

@@ -517,3 +517,8 @@ button.danger:hover { background: var(--red); color: #000; }
   color: var(--text); text-decoration: none; font-weight: 500;
 }
 .btn-google:hover, .btn-google:focus-visible { border-color: var(--yellow); }
+
+/* trash: forget log */
+.forget-log { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; }
+.forget-log li { padding: 0.5rem 0; border-bottom: 1px solid var(--border, #222); overflow-wrap: anywhere; }
+.forget-log li:last-child { border-bottom: 0; }

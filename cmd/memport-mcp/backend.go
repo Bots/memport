@@ -10,7 +10,7 @@ import (
 type backend interface {
 	Remember(text, source string) (memory.RememberResult, error)
 	Recall(query string, topK int) (memory.RecallResult, error)
-	Forget(id int64) (bool, error)
+	Forget(id int64, by string) (bool, error)
 	Stats() (memory.Stats, error)
 	// CapturePaused reports whether the user has paused capture, which
 	// an agent's own saves respect too.
@@ -20,6 +20,8 @@ type backend interface {
 
 // localBackend is a memory root on this machine.
 type localBackend struct{ *memory.PortableMemory }
+
+func (l localBackend) Forget(id int64, by string) (bool, error) { return l.ForgetBy(id, by) }
 
 // remoteBackend is a memport-web server.
 type remoteBackend struct{ *hooks.Remote }
@@ -32,3 +34,6 @@ func (r remoteBackend) CapturePaused() bool {
 }
 
 func (remoteBackend) Close() error { return nil }
+
+// Forget on the server: the log records the token's name, not by.
+func (r remoteBackend) Forget(id int64, _ string) (bool, error) { return r.Remote.Forget(id) }
