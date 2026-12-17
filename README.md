@@ -281,9 +281,14 @@ memport recall "what is my favorite editor"
 memport recall "anything about ci or testing"
 
 memport recent                       # what's been stored, newest first, with ids
-memport forget 42                    # delete one memory
+memport forget 42                    # to the trash, restorable for 7 days
 memport forget --source hook:claude-code:<session>
+memport trash                        # what's in the trash; --log for every forget/restore
+memport restore 42
 memport pause / memport resume       # automatic capture off / on
+
+memport doctor                       # which store each agent uses, and what's stale
+memport prune --dry-run              # old captures today's filters would skip
 
 memport stats
 memport export backup.json           # every memory's text as JSON
