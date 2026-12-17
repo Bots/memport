@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -93,6 +94,41 @@ func (s *Store) Add(text, source, tags string) (int64, error) {
 		return 0, err
 	}
 	return ids[0], nil
+}
+
+// Dated is a memory carried over from another store, keeping its source
+// and the time it was first saved.
+type Dated struct {
+	Text, Source string
+	Created      float64 // unix seconds
+}
+
+// AddDated stores memories with their original source and date.
+func (s *Store) AddDated(items []Dated) ([]int64, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	texts := make([]string, len(items))
+	for i, it := range items {
+		texts[i] = it.Text
+	}
+	vecs, err := s.embedder.Embed(texts)
+	if err != nil {
+		return nil, fmt.Errorf("vectorstore: embed: %w", err)
+	}
+	ids := make([]int64, 0, len(items))
+	for i, it := range items {
+		res, err := s.db.Exec(
+			`INSERT INTO chunks (text, source, tags, created, model, dim, vector) VALUES (?, ?, '', ?, ?, ?, ?)`,
+			it.Text, it.Source, it.Created, s.embedder.Name(), s.embedder.Dim(), encodeVector(vecs[i]),
+		)
+		if err != nil {
+			return nil, err
+		}
+		id, _ := res.LastInsertId()
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 func (s *Store) AddMany(texts []string, source, tags string) ([]int64, error) {
@@ -219,6 +255,16 @@ func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, erro
 	} else {
 		for i := range hits {
 			key[i] = float64(hits[i].Score)
+		}
+	}
+	// A captured turn often repeats the question word for word without
+	// answering it ("how big is X?" "No idea."), so it can outrank the
+	// note that does answer it. Captures count a little less than
+	// memories someone chose to save.
+	for i := range hits {
+		if Captured(hits[i].Source) {
+			hits[i].Score *= CapturedWeight
+			key[i] *= CapturedWeight
 		}
 	}
 	scores := make([]float64, len(hits))
@@ -480,6 +526,19 @@ func (s *Store) ReembedSomeStale(n int) (int, error) {
 		return 0, err
 	}
 	return len(ids), nil
+}
+
+// CapturedWeight scales the score of automatically captured turns, so
+// a deliberate memory that matches about as well ranks above them.
+// Small on purpose: with real embeddings a capture that matches much
+// better should still win.
+const CapturedWeight = 0.9
+
+// Captured says whether source is an automatic capture (agent hooks,
+// the Hermes plugin) rather than something saved on purpose (CLI, web,
+// an agent's memport_remember).
+func Captured(source string) bool {
+	return strings.HasPrefix(source, "hook:") || strings.HasPrefix(source, "hermes:")
 }
 
 // minForLift: below this many memories, Lift is just Score.

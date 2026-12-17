@@ -1,7 +1,8 @@
 // memport-mcp: exposes PortableMemory as native MCP tools for any
 // MCP-compatible agent. Point every agent you use at the same --root
-// (or $MEMPORT_HOME) directory and they all share one memory,
-// regardless of which model is behind them.
+// (or $MEMPORT_HOME) directory, or the same memport-web server with
+// --remote, and they all share one memory, regardless of which model
+// is behind them.
 package main
 
 import (
@@ -14,11 +15,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Bots/memport/internal/hooks"
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/version"
 )
 
-var mem *memory.PortableMemory
+var mem backend
 
 type rememberInput struct {
 	Text   string `json:"text" jsonschema:"the thing to remember, in plain language"`
@@ -116,6 +118,8 @@ func toolStats(ctx context.Context, req *mcp.CallToolRequest, in statsInput) (*m
 
 func main() {
 	root := flag.String("root", "", "memory root dir (default: $MEMPORT_HOME or ~/.memport)")
+	remote := flag.String("remote", os.Getenv("MEMPORT_REMOTE"), "memport-web server URL instead of a local root (env MEMPORT_REMOTE)")
+	tokenFile := flag.String("token-file", os.Getenv("MEMPORT_TOKEN_FILE"), "file holding the API token for --remote (env MEMPORT_TOKEN_FILE)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -123,18 +127,31 @@ func main() {
 		return
 	}
 
-	r := *root
-	if r == "" {
-		r = os.Getenv("MEMPORT_HOME")
-	}
-	if r == "" {
-		r = "~/.memport"
-	}
-
-	var err error
-	mem, err = memory.Open(r, memory.Options{WikiPath: os.Getenv("MEMPORT_WIKI_PATH")})
-	if err != nil {
-		log.Fatalf("memport-mcp: open memory at %s: %v", r, err)
+	if *remote != "" {
+		if *root != "" {
+			log.Fatalf("memport-mcp: --root and --remote don't mix: pick a local root or a server")
+		}
+		rm, err := hooks.LoadRemote(*remote, *tokenFile)
+		if err != nil {
+			log.Fatalf("memport-mcp: %v", err)
+		}
+		if hooks.TokenFileTooOpen(*tokenFile) {
+			log.Printf("memport-mcp: warning: %s can be read by other users on this machine (chmod 600 it)", *tokenFile)
+		}
+		mem = remoteBackend{rm}
+	} else {
+		r := *root
+		if r == "" {
+			r = os.Getenv("MEMPORT_HOME")
+		}
+		if r == "" {
+			r = "~/.memport"
+		}
+		local, err := memory.Open(r, memory.Options{WikiPath: os.Getenv("MEMPORT_WIKI_PATH")})
+		if err != nil {
+			log.Fatalf("memport-mcp: open memory at %s: %v", r, err)
+		}
+		mem = localBackend{local}
 	}
 	defer mem.Close()
 
@@ -142,8 +159,8 @@ func main() {
 		Instructions: "Portable, local-first memory for LLMs. Call memport_remember after " +
 			"learning anything worth keeping about the user or their projects. Call " +
 			"memport_recall before answering anything that might depend on prior context. " +
-			"The memory is plain local files, shared across every agent pointed at the same " +
-			"root, so it survives switching models. Don't save passwords, API keys or tokens " +
+			"The memory is shared across every agent pointed at the same root or server, " +
+			"so it survives switching models. Don't save passwords, API keys or tokens " +
 			"(memport scrubs them anyway). Call memport_forget only when the user asks you to " +
 			"forget or delete something, with the ids memport_recall showed.",
 	})

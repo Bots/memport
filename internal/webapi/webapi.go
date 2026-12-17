@@ -52,6 +52,7 @@ var tenantRoutes = []struct {
 	{"POST /api/capture", apiCaptureSet},
 	{"POST /api/reembed", apiReembed},
 	{"GET /api/export", apiExport},
+	{"POST /api/import", apiImport},
 	{"POST /api/hook/capture", apiHookCapture},
 	{"POST /api/hook/recall", apiHookRecall},
 }
@@ -343,6 +344,26 @@ func apiExport(w http.ResponseWriter, r *http.Request, t *Tenant) {
 // ---- hooks over HTTP ------------------------------------------------
 // The same capture and recall the local `memport hook` commands do,
 // for hooks on other machines (memport hook --remote).
+
+// apiImport takes memories from another store ({"memories": [...]}, the
+// shape /api/export and `memport export` write), keeping their source
+// and date and skipping text already stored. `memport push` sends the
+// laptop's memory this way, a batch at a time.
+func apiImport(w http.ResponseWriter, r *http.Request, t *Tenant) {
+	var req struct {
+		Memories []memory.ExportMemory `json:"memories"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New(`want {"memories": [{"text", "source", "created"}, ...]}`))
+		return
+	}
+	res, err := t.Mem.Import(req.Memories)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
 
 func apiHookCapture(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	var req struct {

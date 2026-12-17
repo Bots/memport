@@ -267,7 +267,8 @@ accounts, each with its own memory: a waitlist, email + password
 logins, a per-account storage quota, an admin page that sees emails
 and sizes but no memory, and API tokens so hooks on other machines can
 save to it (`memport hooks install claude-code --remote URL
---token-file FILE`). Backups: `memport-web admin backup`. Details,
+--token-file FILE`, `memport-mcp --remote URL --token-file FILE`), and
+`memport push` to move a laptop's memory up. Backups: `memport-web admin backup`. Details,
 including what's isolated and how it's tested: [docs/hosted.md](docs/hosted.md).
 
 ## CLI

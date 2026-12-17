@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/Bots/memport/internal/hooks"
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/version"
 )
@@ -138,6 +140,8 @@ func main() {
 		}
 		cmdConfirm(*rootArg, fs.Arg(0))
 
+	case "push":
+		cmdPush(rest)
 	case "recent":
 		cmdRecent(rest)
 	case "forget":
@@ -184,6 +188,7 @@ usage:
   memport stats [--root PATH]
   memport --version
   memport export <path> [--root PATH]
+  memport push --remote URL --token-file FILE [--root PATH] [--dry-run]
 
 automatic memory (agents call these; you run install once):
   memport hooks install|uninstall claude-code [--settings FILE] [--root PATH] [--dry-run]
@@ -313,4 +318,54 @@ func cmdConfirm(root, target string) {
 		fail(err)
 	}
 	fmt.Printf("confirmed: %s (confidence now high)\n", target)
+}
+
+// pushBatch: memories per request. Small, so a server embedding them on
+// a CPU answers well within the timeout.
+const pushBatch = 25
+
+// cmdPush copies this machine's memories to a memport-web server,
+// keeping each one's source and date. The server skips what it already
+// has, so running it again only sends what's new.
+func cmdPush(args []string) {
+	fs := flag.NewFlagSet("push", flag.ExitOnError)
+	rootArg := fs.String("root", defaultRoot(), "memory root dir to copy from")
+	remote := fs.String("remote", os.Getenv("MEMPORT_REMOTE"), "memport-web server URL (env MEMPORT_REMOTE)")
+	tokenFile := fs.String("token-file", os.Getenv("MEMPORT_TOKEN_FILE"), "file holding a full-access API token (env MEMPORT_TOKEN_FILE)")
+	dryRun := fs.Bool("dry-run", false, "say how many memories would be sent, send nothing")
+	parseFlags(fs, args)
+	if *remote == "" {
+		fail(fmt.Errorf("usage: memport push --remote URL --token-file FILE [--root PATH] [--dry-run]"))
+	}
+	r, err := hooks.LoadRemote(*remote, *tokenFile)
+	if err != nil {
+		fail(err)
+	}
+	r.SetTimeout(2 * time.Minute)
+	mem, err := openMem(*rootArg)
+	if err != nil {
+		fail(err)
+	}
+	b, err := mem.Export()
+	mem.Close()
+	if err != nil {
+		fail(err)
+	}
+	if *dryRun {
+		fmt.Printf("would send %d memories from %s to %s (the server skips ones it has)\n", len(b.Memories), *rootArg, *remote)
+		return
+	}
+	var added, skipped int
+	for i := 0; i < len(b.Memories); i += pushBatch {
+		end := min(i+pushBatch, len(b.Memories))
+		res, err := r.Import(b.Memories[i:end])
+		if err != nil {
+			fail(fmt.Errorf("after %d added: %w", added, err))
+		}
+		added += res.Added
+		skipped += res.Skipped
+		fmt.Fprintf(os.Stderr, "\r%d/%d sent", end, len(b.Memories))
+	}
+	fmt.Fprintln(os.Stderr)
+	fmt.Printf("added %d, skipped %d already on %s\n", added, skipped, *remote)
 }
