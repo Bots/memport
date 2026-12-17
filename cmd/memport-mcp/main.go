@@ -138,6 +138,7 @@ func main() {
 		if hooks.TokenFileTooOpen(*tokenFile) {
 			log.Printf("memport-mcp: warning: %s can be read by other users on this machine (chmod 600 it)", *tokenFile)
 		}
+		rm.SetWiki(os.Getenv("MEMPORT_WIKI_PATH")) // this machine's notes, next to the server's memories
 		mem = remoteBackend{rm}
 	} else {
 		r := *root

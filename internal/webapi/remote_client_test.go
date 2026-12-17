@@ -11,6 +11,7 @@ import (
 
 	"github.com/Bots/memport/internal/hooks"
 	"github.com/Bots/memport/internal/memory"
+	"github.com/Bots/memport/internal/wiki"
 )
 
 // The remote client memport-mcp --remote uses, against a real hosted
@@ -127,5 +128,48 @@ func TestForgetByTokenIsLoggedAndRestorable(t *testing.T) {
 	w = e.do(e.cb, "GET", "/api/forget-log", "")
 	if !strings.Contains(w.Body.String(), `"action":"restored"`) || !strings.Contains(w.Body.String(), `"by":"web"`) {
 		t.Fatalf("log: %s", w.Body)
+	}
+}
+
+// A wiki on this machine is searched next to the server, and still
+// answers when the server can't be reached.
+func TestRemoteRecallIncludesLocalWiki(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	full, _ := e.newToken(e.cb, "laptop", "full")
+	srv := httptest.NewServer(e.h)
+	tf := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(tf, []byte(full), 0o600)
+	r, _ := hooks.LoadRemote(srv.URL, tf)
+	r.SetSpoolDir("")
+
+	wikiDir := t.TempDir()
+	w, err := wiki.Open(wikiDir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WritePage("Build server", "The build server has 64 GB of RAM and lives in rack 3.", "entities", []string{"confirmed"}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	r.SetWiki(wikiDir)
+	r.Remember("Staging resets every Sunday night.", "web")
+
+	ctx, err := r.RecallContext("which rack is the build server in", 5, 0.25)
+	if err != nil || !strings.Contains(ctx, "wiki entities/build-server") {
+		t.Fatalf("context: %q %v", ctx, err)
+	}
+	rec, _ := r.Recall("build server rack", 5)
+	if len(rec.WikiMatches) == 0 || rec.WikiMatches[0].Slug != "build-server" {
+		t.Fatalf("recall: %+v", rec.WikiMatches)
+	}
+	srv.Close()
+	ctx, _ = r.RecallContext("which rack is the build server in", 5, 0.25)
+	if !strings.Contains(ctx, "build-server") {
+		t.Fatalf("offline: %q", ctx)
+	}
+	// a path that doesn't exist creates nothing
+	missing := filepath.Join(t.TempDir(), "nope")
+	r.SetWiki(missing)
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("SetWiki created a folder")
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/redact"
+	"github.com/Bots/memport/internal/wiki"
 )
 
 // Remote sends hook captures and recalls to a memport-web server
@@ -24,6 +25,34 @@ type Remote struct {
 	token string
 	http  *http.Client
 	spool string // queued captures, see spool.go ("" = no queue)
+	// wiki is this machine's wiki (MEMPORT_WIKI_PATH), searched next to
+	// the server: notes stay on the machine that has them.
+	wiki *wiki.Store
+}
+
+// SetWiki adds a local wiki folder to recall. A path that isn't an
+// existing folder is ignored: nothing is created on this machine.
+func (r *Remote) SetWiki(path string) {
+	if path == "" {
+		return
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		return
+	}
+	if w, err := wiki.Open(path, ""); err == nil {
+		r.wiki = w
+	}
+}
+
+func (r *Remote) localWiki(query string) []wiki.SearchResult {
+	if r.wiki == nil {
+		return nil
+	}
+	m, err := r.wiki.Search(query)
+	if err != nil {
+		return nil
+	}
+	return m
 }
 
 // LoadRemote checks the server URL and reads the token file. Plain
@@ -127,6 +156,15 @@ func (r *Remote) Remember(text, source string) (memory.RememberResult, error) {
 func (r *Remote) Recall(query string, topK int) (memory.RecallResult, error) {
 	var out memory.RecallResult
 	err := r.post("/api/recall", map[string]any{"q": query, "k": topK}, &out)
+	if local := r.localWiki(query); len(local) > 0 {
+		if len(local) > topK {
+			local = local[:topK]
+		}
+		out.WikiMatches = local // the server keeps no wiki for this machine's notes
+		if out.Query == "" {
+			out.Query = query
+		}
+	}
 	return out, err
 }
 
@@ -215,7 +253,14 @@ func (r *Remote) RecallContext(query string, topK int, minScore float32) (string
 		Context string `json:"context"`
 	}
 	err := r.post("/api/hook/recall", map[string]any{"prompt": query, "k": topK, "min_score": minScore}, &out)
-	return out.Context, err
+	lines := wikiLines(r.localWiki(query))
+	if len(lines) == 0 {
+		return out.Context, err
+	}
+	if strings.TrimSpace(out.Context) == "" {
+		return recallHeader + strings.Join(lines, "\n"), nil // the wiki still helps when the server can't
+	}
+	return strings.TrimRight(out.Context, "\n") + "\n" + strings.Join(lines, "\n"), err
 }
 
 // Check makes one harmless recall, to prove the URL and token work.

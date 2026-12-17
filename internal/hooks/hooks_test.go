@@ -248,3 +248,21 @@ func TestCaptureSkipsNonAnswers(t *testing.T) {
 		t.Fatalf("got %+v", r)
 	}
 }
+
+func TestContextSummariesAreNotCaptured(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/t.jsonl"
+	lines := []string{
+		`{"type":"user","message":{"role":"user","content":"fix the door shader"}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixed: the emission was doubled."}]}}`,
+		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. Summary: lots"}}`,
+	}
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	user, _, err := LastTurn(path)
+	if err != nil || user != "fix the door shader" {
+		t.Fatalf("last user turn %q %v", user, err)
+	}
+	if notWorthKeeping("This session is being continued from a previous conversation that ran out of context. The summary below covers it.") == "" {
+		t.Fatal("stored summary text not flagged")
+	}
+}

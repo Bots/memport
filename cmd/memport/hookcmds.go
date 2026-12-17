@@ -301,6 +301,7 @@ func backendFlags(fs *flag.FlagSet) func() hookBackend {
 			if err != nil {
 				hookFail(err)
 			}
+			r.SetWiki(os.Getenv("MEMPORT_WIKI_PATH")) // this machine's notes, next to the server's memories
 			return remoteBackend{r}
 		}
 		mem, err := openMem(*rootArg)

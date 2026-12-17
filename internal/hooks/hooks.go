@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/Bots/memport/internal/memory"
+	"github.com/Bots/memport/internal/wiki"
 )
 
 const (
@@ -112,6 +113,13 @@ func LooksLikeBlob(s string) bool {
 	return n >= 80 && float64(words)/float64(n) < blobRatio
 }
 
+// isContextSummary spots a piece of the recap Claude Code writes when a
+// session runs out of context, stored by versions that captured it.
+func isContextSummary(text string) bool {
+	return strings.Contains(text, "<tools-used-before-summary>") ||
+		strings.Contains(text, "This session is being continued from a previous conversation that ran out of context")
+}
+
 // splitTurn undoes Turn. ok is false for text not in that shape (a
 // compaction tail, a hand-made capture), which is then kept as is.
 func splitTurn(text string) (user, assistant string, ok bool) {
@@ -151,6 +159,9 @@ func NotWorthKeeping(text string) string { return notWorthKeeping(text) }
 func notWorthKeeping(text string) string {
 	if LooksLikeBlob(text) {
 		return "mostly symbols, not words"
+	}
+	if isContextSummary(text) {
+		return "context summary"
 	}
 	user, assistant, ok := splitTurn(text)
 	if !ok || assistant == "" {
@@ -200,9 +211,20 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 		text := strings.Join(strings.Fields(h.Text), " ")
 		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.Format("2006-01-02"), h.Score, truncate(text, 400)))
 	}
-	shown := 0
-	for _, w := range res.WikiMatches {
-		if shown == 3 {
+	lines = append(lines, wikiLines(res.WikiMatches)...)
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return recallHeader + strings.Join(lines, "\n"), nil
+}
+
+const recallHeader = "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n"
+
+// wikiLines formats up to three wiki matches for a recall block.
+func wikiLines(matches []wiki.SearchResult) []string {
+	var lines []string
+	for _, w := range matches {
+		if len(lines) == 3 {
 			break
 		}
 		// An unreviewed page nobody has looked at for weeks stops being
@@ -217,13 +239,8 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 			where += " (" + label + ")"
 		}
 		lines = append(lines, fmt.Sprintf("- wiki %s: %s", where, truncate(strings.TrimSpace(w.Line), 200)))
-		shown++
 	}
-	if len(lines) == 0 {
-		return "", nil
-	}
-	return "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n" +
-		strings.Join(lines, "\n"), nil
+	return lines
 }
 
 // keepEnds shortens s to about n bytes by cutting from the middle: the
@@ -276,9 +293,13 @@ func ReadClaudeInput(r io.Reader) (ClaudeInput, error) {
 }
 
 type transcriptEntry struct {
-	Type    string `json:"type"`
-	IsMeta  bool   `json:"isMeta"`
-	Message struct {
+	Type   string `json:"type"`
+	IsMeta bool   `json:"isMeta"`
+	// IsCompactSummary marks the summary Claude Code writes when a
+	// session runs out of context: its own recap, not something the user
+	// said, and long enough to bury the turns around it.
+	IsCompactSummary bool `json:"isCompactSummary"`
+	Message          struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -302,7 +323,7 @@ func readTranscript(path string) ([]msg, error) {
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		var e transcriptEntry
-		if json.Unmarshal(sc.Bytes(), &e) != nil || e.IsMeta {
+		if json.Unmarshal(sc.Bytes(), &e) != nil || e.IsMeta || e.IsCompactSummary {
 			continue
 		}
 		if e.Type != "user" && e.Type != "assistant" {
