@@ -219,6 +219,7 @@
       <div class="tab-list" role="tablist" aria-label="Ways memory gets captured">
         <button role="tab" aria-selected="true" aria-controls="tab-hooks" id="t-hooks">Agent hooks</button>
         <button role="tab" aria-selected="false" aria-controls="tab-mcp" id="t-mcp" tabindex="-1">MCP</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-remote" id="t-remote" tabindex="-1">Across machines</button>
         <button role="tab" aria-selected="false" aria-controls="tab-manual" id="t-manual" tabindex="-1">By hand</button>
       </div>
 
@@ -230,7 +231,7 @@ memport hooks install hermes        <span class="muted"># plugin + sets Hermes's
 <span class="muted"># any other agent with hooks: text on stdin, always exits 0</span>
 memport hook capture --source myagent:&lt;session&gt;   <span class="muted"># after each turn</span>
 memport hook recall                               <span class="muted"># before each reply</span></pre>
-        <p class="fine">Secrets (API keys, tokens, passwords) are scrubbed before anything is stored. <code>memport pause</code> stops capture; <code>memport recent</code> and <code>memport forget</code> show and delete what was kept.</p>
+        <p class="fine">Not every turn is worth keeping: replies that only say "no idea", small talk, pasted logs and dumps, and near-copies of what's already stored are left out, and notes you saved on purpose rank above captured chatter. Secrets (API keys, tokens, passwords) are scrubbed before anything is stored. <code>memport pause</code> stops capture; <code>memport forget</code> moves a memory to the trash, restorable for 7 days, with a log of who forgot what.</p>
       </div>
 
       <div class="tab-panel" role="tabpanel" id="tab-mcp" aria-labelledby="t-mcp" hidden>
@@ -246,11 +247,22 @@ memport hook recall                               <span class="muted"># before e
         <p class="fine mono">tools: memport_remember / memport_recall / memport_forget / memport_stats</p>
       </div>
 
+      <div class="tab-panel" role="tabpanel" id="tab-remote" aria-labelledby="t-remote" hidden>
+        <p><strong>One memory, every machine.</strong> Point your agents at a memport server instead of a folder, and what one learns on your laptop the others know everywhere. Secrets are scrubbed before anything leaves the machine, your notes stay local and still come up in recall, and turns captured while you're offline are sent when you're back.</p>
+<pre class="snippet">memport hooks install claude-code --remote https://memport.example.com --token-file ~/.config/memport/capture-token
+memport-mcp --remote https://memport.example.com --token-file ~/.config/memport/token
+memport push --remote https://memport.example.com --token-file ~/.config/memport/token   <span class="muted"># bring the laptop's memory along</span>
+memport doctor   <span class="muted"># which store each agent uses, and anything stale</span></pre>
+        <p class="fine">Hooks only need a capture token, which can save and recall but can't read or delete your memory if it leaks.</p>
+      </div>
+
       <div class="tab-panel" role="tabpanel" id="tab-manual" aria-labelledby="t-manual" hidden>
         <p><strong>Optional.</strong> The same memory from a terminal or browser: look things up, see what was captured, forget things, export. Never required for capture.</p>
 <pre class="snippet">memport recall "what did we decide about the api repo"
 memport recent                         <span class="muted"># what was captured</span>
-memport-web                            <span class="muted"># dashboard, recall, forget</span>
+memport trash                          <span class="muted"># forgotten in the last 7 days, restorable</span>
+memport prune --dry-run                <span class="muted"># old junk today's filters would skip</span>
+memport-web                            <span class="muted"># dashboard, recall, forget, trash</span>
 memport export backup.json</pre>
       </div>
     </div>
@@ -288,7 +300,10 @@ ollama pull nomic-embed-text
 
 <span class="muted"># 3. wire it into your agent once</span>
 memport hooks install claude-code   <span class="muted"># or hermes (see Capture), or the MCP config above</span>
-memport-web    <span class="muted"># see what it has captured: http://127.0.0.1:7417</span></pre>
+memport-web    <span class="muted"># see what it has captured: http://127.0.0.1:7417</span>
+
+<span class="muted"># 4. check the wiring: which store each agent uses, anything stale</span>
+memport doctor</pre>
     <p class="fine">No Ollama? memport still works, but recall matches shared words instead of meaning until you add it (then run <code>memport reembed</code>).</p>
     <div class="cta-row">
       <a href="https://github.com/Bots/memport/releases/latest" class="btn btn-primary">Download</a>

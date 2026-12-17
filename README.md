@@ -96,7 +96,56 @@ memport hooks install hermes        # writes the Hermes memory-provider plugin
 
 Recall injects nothing when nothing relevant enough is found
 (`--min-score`, default 0.25), rather than padding the prompt with
-noise.
+noise. Notes saved on purpose (CLI, web, an agent's
+`memport_remember`) rank a little above captured turns, so the note
+that answers a question beats the turn that only asked it.
+
+**What capture skips.** Not every turn is worth a memory, and junk
+in the store pushes the right memory out of recall:
+
+- replies that only say the assistant didn't know ("No idea...",
+  "I don't know"), which would echo the question back above the
+  real answer later;
+- small talk ("yo" / "Hey, what do you need?");
+- text pasted into the chat (logs, JSON dumps), replaced by a short
+  note while the words around it are kept, and anything that's
+  mostly symbols and digits;
+- Claude Code's own recap when a session runs out of context;
+- near-copies of a stored memory (with real embeddings: cosine 0.97
+  or more).
+
+`memport prune --dry-run` lists what in the store today's filters
+would have skipped; `memport prune` moves it to the trash. It only
+looks at automatic captures, never at notes saved on purpose.
+
+**Check the wiring.** `memport doctor` reads every place an agent is
+connected (Claude Code hooks and MCP, Hermes's plugin and MCP) and
+reports which store each uses, failing when they differ: two stores
+means what one agent saves, the others never see. It also flags old
+binaries, a stale Hermes plugin, a server that doesn't answer,
+keyword-only search, stale embeddings, token scope and token file
+permissions.
+
+### One memory across machines
+
+Point every agent at a `memport-web` server instead of a local root:
+
+```bash
+memport hooks install claude-code --remote https://memport.example.com --token-file ~/.config/memport/capture-token
+memport-mcp --remote https://memport.example.com --token-file ~/.config/memport/token
+memport push --remote https://memport.example.com --token-file ~/.config/memport/token   # copy the laptop's memory up
+```
+
+Hermes reads `MEMPORT_REMOTE` and `MEMPORT_TOKEN_FILE` from
+`~/.hermes/.env`. Hooks only need a **capture** token (save a turn,
+get context for a prompt), which can't read or delete your memory if
+it leaks; the MCP server needs a **full** one. Secrets are scrubbed
+before anything leaves the machine. While the server can't be
+reached, captures wait in `~/.local/state/memport/spool/` and go with
+the next one that gets through. Recall also searches the wiki on the
+machine (`MEMPORT_WIKI_PATH`), so your notes stay local and still come
+up. `memport push` keeps each memory's source and date and skips
+what the server already has.
 
 ### Safety: secrets, forgetting, pausing
 
@@ -124,6 +173,12 @@ stored. So:
   forget <id>`, `memport forget --source <source>` (one whole agent
   session); or the web app's
   Captured page.
+- **Nothing disappears without a trace**: forgetting moves a memory
+  to the trash, where it can be restored for 7 days (`memport trash`,
+  `memport restore <id>`, or the Trash page). A forget log keeps every
+  forget, restore and purge with the source, the first 80 characters
+  and who did it (the web app, a token by name, the CLI, an agent, or
+  prune), after the text itself is gone.
 - **Pause**: `memport pause` stops automatic capture (hooks, `memport
   remember --auto`, agents' own MCP saves) until `memport resume`.
   Recall and storing things by hand keep working. The state is a
@@ -215,7 +270,8 @@ MEMPORT_HOME=/path memport-web
 install) and the app itself lives at `/app`.
 The app has a dashboard (stats, quick recall, review queue count),
 a Captured page (what agents stored, newest first, with forget and
-pause/resume), recall, remember, the wiki (browse, filter,
+pause/resume), a Trash page (restore, and the forget log), recall,
+remember, the wiki (browse, filter,
 review/confirm pages older versions filed) and a JSON export
 download (`GET /api/export`, the same bundle `memport export`
 writes). Searches and filters live in the URL (`/app#/recall?q=...`),
@@ -268,8 +324,11 @@ logins, a per-account storage quota, an admin page that sees emails
 and sizes but no memory, and API tokens so hooks on other machines can
 save to it (`memport hooks install claude-code --remote URL
 --token-file FILE`, `memport-mcp --remote URL --token-file FILE`), and
-`memport push` to move a laptop's memory up. Backups: `memport-web admin backup`. Details,
-including what's isolated and how it's tested: [docs/hosted.md](docs/hosted.md).
+`memport push` to move a laptop's memory up (see One memory across
+machines above). `deploy/compose.hosted.yml` runs Ollama next to it, so
+search on the server matches meaning, not just keywords. Backups:
+`memport-web admin backup`. Details, including what's isolated and how
+it's tested: [docs/hosted.md](docs/hosted.md).
 
 ## CLI
 
