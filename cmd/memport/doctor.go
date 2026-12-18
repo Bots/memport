@@ -64,7 +64,6 @@ func checkRemote(url, tokenFile string) doctor.RemoteStatus {
 		if err := r.Check(); err != nil {
 			st.Err = fmt.Errorf("capture token refused: %w", err)
 		}
-		st.Embedder = "(a capture token can't see it)"
 	case errors.As(err, &api) && api.Status == http.StatusUnauthorized:
 		st.Err = fmt.Errorf("token in %s was refused (revoked?); make a new one on the Account page", tokenFile)
 	default:
