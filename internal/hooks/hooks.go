@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Bots/memport/internal/memory"
+	"github.com/Bots/memport/internal/vectorstore"
 	"github.com/Bots/memport/internal/wiki"
 )
 
@@ -223,7 +224,8 @@ func RecallContextIn(mem *memory.PortableMemory, query string, topK int, minScor
 	}
 	hits := res.VectorHits[:0:0]
 	for _, h := range res.VectorHits {
-		if skipSource != "" && strings.HasPrefix(h.Source, skipSource) {
+		// the session's own turns, and facts distilled from them
+		if skipSource != "" && (strings.HasPrefix(h.Source, skipSource) || strings.HasPrefix(h.Source, vectorstore.FactPrefix+skipSource)) {
 			continue
 		}
 		if len(hits) < topK {
@@ -287,7 +289,7 @@ var ackWords = map[string]bool{}
 
 func init() {
 	for _, w := range strings.Fields(`yes yeah yep yup ya ok okay k kk sure fine cool nice great good perfect
-		thanks thank thx ty no nope nah not yet now later soon please pls go ahead do it that this those these
+		ship thanks thank thx ty no nope nah not yet now later soon please pls go ahead do it that this those these
 		done did i we you just all set right correct agreed sounds looks lgtm works worked fixed saved replaced
 		keep for the a an and so then alright got continue proceed same again`) {
 		ackWords[w] = true

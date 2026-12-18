@@ -312,7 +312,16 @@ func backendFlags(fs *flag.FlagSet) func() hookBackend {
 	}
 }
 
+// NoHooksEnv turns the hook commands into no-ops. memport distill sets
+// it for the claude -p it runs, so that conversation isn't captured and
+// gets no recall of its own.
+const NoHooksEnv = "MEMPORT_NO_HOOKS"
+
 func cmdHook(args []string) {
+	if os.Getenv(NoHooksEnv) != "" {
+		io.Copy(io.Discard, os.Stdin)
+		return
+	}
 	if len(args) < 1 {
 		fail(fmt.Errorf("usage: memport hook capture|recall|claude-code <event>"))
 	}
