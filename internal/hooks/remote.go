@@ -261,7 +261,8 @@ func (r *Remote) RecallContextSkipping(query string, topK int, minScore float32,
 	var out struct {
 		Context string `json:"context"`
 	}
-	req := map[string]any{"prompt": query, "k": topK, "min_score": minScore}
+	_, offset := time.Now().Zone()
+	req := map[string]any{"prompt": query, "k": topK, "min_score": minScore, "utc_offset_minutes": offset / 60}
 	if skipSource != "" {
 		req["skip_source"] = skipSource
 	}

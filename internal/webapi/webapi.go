@@ -498,6 +498,8 @@ func apiHookRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
 		K          int     `json:"k"`
 		MinScore   float32 `json:"min_score"`
 		SkipSource string  `json:"skip_source"` // the asking agent's own session
+		// the asking machine's UTC offset, so dates read as its user's
+		UTCOffsetMinutes *int `json:"utc_offset_minutes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, errors.New(`want {"prompt": ...}`))
@@ -509,7 +511,11 @@ func apiHookRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	if req.MinScore <= 0 {
 		req.MinScore = hooks.DefaultMinScore
 	}
-	ctx, err := hooks.RecallContextSkipping(t.Mem, req.Prompt, req.K, req.MinScore, req.SkipSource)
+	loc := time.Local
+	if o := req.UTCOffsetMinutes; o != nil && *o >= -14*60 && *o <= 14*60 {
+		loc = time.FixedZone("", *o*60)
+	}
+	ctx, err := hooks.RecallContextIn(t.Mem, req.Prompt, req.K, req.MinScore, req.SkipSource, loc)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

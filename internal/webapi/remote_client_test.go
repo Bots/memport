@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -205,5 +206,29 @@ func TestRemoteRecallSkipsOwnSession(t *testing.T) {
 	}
 	if out, _ := r.RecallContextSkipping("k done", 5, 0.25, ""); out != "" {
 		t.Errorf("acknowledgement recalled: %q", out)
+	}
+}
+
+func TestHookRecallDatesInCallersZone(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	capture, _ := e.newToken(e.cb, "hooks", "capture")
+	if w := e.bearer(capture, "", "POST", "/api/hook/capture", `{"text":"User: what port does the staging dashboard use\n\nAssistant: Port 8443, behind the VPN.","source":"hook:t"}`); w.Code != 200 {
+		t.Fatalf("capture: %d %s", w.Code, w.Body)
+	}
+	date := func(offset int) string {
+		body := fmt.Sprintf(`{"prompt":"staging dashboard port","utc_offset_minutes":%d}`, offset)
+		w := e.bearer(capture, "", "POST", "/api/hook/recall", body)
+		var out struct{ Context string }
+		json.Unmarshal(w.Body.Bytes(), &out)
+		i := strings.Index(out.Context, "- (")
+		if i < 0 {
+			t.Fatalf("no memory in %q", out.Context)
+		}
+		return out.Context[i+3 : i+13]
+	}
+	east, west := date(14*60), date(-12*60)
+	want := time.Now().UTC().Add(14 * time.Hour).Format("2006-01-02")
+	if east != want || east == west {
+		t.Errorf("dates: +14h %s (want %s), -12h %s", east, want, west)
 	}
 }

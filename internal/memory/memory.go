@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Bots/memport/internal/chunking"
 	"github.com/Bots/memport/internal/embeddings"
@@ -140,7 +141,7 @@ func (m *PortableMemory) Remember(text, source string) (RememberResult, error) {
 	}
 	// Scrub first, so a secret never reaches storage.
 	scrubbed := redact.Text(text)
-	all := chunking.ChunkText(scrubbed.Text, 800, 100)
+	all := chunkTurn(scrubbed.Text)
 	// The same text saved again (a retried hook, an agent repeating
 	// itself) would only crowd recall with copies: keep the first.
 	var chunks []string
@@ -311,6 +312,7 @@ func (m *PortableMemory) Recall(query string, topK int) (RecallResult, error) {
 		seen[h.Text] = true
 		kept = append(kept, h)
 	}
+	m.Vector.PreferNewer(kept)
 	result.VectorHits = kept
 	matches, err := m.Wiki.Search(query)
 	if err != nil {
@@ -416,4 +418,66 @@ func cutRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// chunkSize and chunkOverlap bound one stored piece of a memory.
+const (
+	chunkSize    = 800
+	chunkOverlap = 100
+	// turnQuestionMax is how much of a turn's question each later piece
+	// of the answer repeats.
+	turnQuestionMax = 160
+)
+
+// chunkTurn chunks a memory. A captured turn ("User: ...\n\nAssistant:
+// ...") too long for one piece keeps its question on every piece: a
+// piece from the middle of an answer used to be recalled with nothing
+// saying what it answered, and embedded without that context too.
+func chunkTurn(text string) []string {
+	if len(text) <= chunkSize {
+		return chunking.ChunkText(text, chunkSize, chunkOverlap)
+	}
+	rest, ok := strings.CutPrefix(text, "User: ")
+	if !ok {
+		return chunking.ChunkText(text, chunkSize, chunkOverlap)
+	}
+	user, answer, ok := strings.Cut(rest, "\n\nAssistant: ")
+	if !ok {
+		return chunking.ChunkText(text, chunkSize, chunkOverlap)
+	}
+	prefix := "User: " + ShortenAtWord(strings.Join(strings.Fields(user), " "), turnQuestionMax) + "\n\nAssistant: "
+	if len(prefix) >= chunkSize/2 {
+		return chunking.ChunkText(text, chunkSize, chunkOverlap)
+	}
+	var out []string
+	for i, c := range chunking.ChunkText(answer, chunkSize-len(prefix), chunkOverlap) {
+		if i > 0 {
+			c = "[…] " + c
+		}
+		out = append(out, prefix+c)
+	}
+	if len(user) > turnQuestionMax {
+		// the question was shortened above; keep it whole once
+		out[0] = "User: " + strings.TrimSpace(user) + "\n\nAssistant: " + strings.TrimPrefix(out[0], prefix)
+		if len(out[0]) > chunkSize*3/2 {
+			return chunking.ChunkText(text, chunkSize, chunkOverlap)
+		}
+	}
+	return out
+}
+
+// ShortenAtWord cuts s to at most n bytes at a word boundary, adding
+// "…" when it cut.
+func ShortenAtWord(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := strings.LastIndex(s[:n], " ")
+	if cut < n/2 {
+		cut = n
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+	}
+	return strings.TrimSpace(s[:cut]) + "…"
 }
