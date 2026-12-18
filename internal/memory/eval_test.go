@@ -19,6 +19,8 @@ import (
 //
 //	MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v
 //
+// MEMPORT_EVAL_DEBUG=1 also lists what came back for each miss.
+//
 // It reports hit@1 (right memory first), hit@5 and MRR for the hash
 // fallback, and for Ollama when it's running. Without MEMPORT_EVAL only
 // the fallback runs, as a floor that ranking changes mustn't go below.
@@ -28,6 +30,10 @@ type evalSet struct {
 		Key     string `json:"key"`
 		Text    string `json:"text"`
 		DaysAgo int    `json:"days_ago"`
+		// Source makes a memory a captured turn ("hook:claude-code:…"),
+		// each with its own session, so newer-answer ranking and long
+		// turns split into pieces are measured too. Default "eval".
+		Source string `json:"source"`
 	} `json:"memories"`
 	Queries []struct {
 		Q    string `json:"q"`
@@ -61,7 +67,14 @@ func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	byText := map[string]string{}
+	byText := map[string]string{}   // a deliberate memory, stored whole
+	bySource := map[string]string{} // a captured turn, maybe in pieces
+	keyOf := func(h vectorstore.Hit) string {
+		if k, ok := bySource[h.Source]; ok {
+			return k
+		}
+		return byText[h.Text]
+	}
 	// a real store is mostly everyday turns that share words with the
 	// facts worth finding; mix those in so ranking is actually tested
 	for _, x := range noiseTurns(300) {
@@ -70,10 +83,16 @@ func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
 		}
 	}
 	for _, mem := range set.Memories {
-		if _, err := m.Remember(mem.Text, "eval"); err != nil {
+		src := mem.Source
+		if src == "" {
+			src = "eval"
+			byText[mem.Text] = mem.Key
+		} else {
+			bySource[src] = mem.Key
+		}
+		if _, err := m.Remember(mem.Text, src); err != nil {
 			t.Fatal(err)
 		}
-		byText[mem.Text] = mem.Key
 	}
 	// backdate, so recency can be part of ranking
 	db, err := sql.Open("sqlite", filepath.Join(root, "vectors.db"))
@@ -87,7 +106,11 @@ func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
 			days = 30
 		}
 		ts := float64(now.Add(-time.Duration(days)*24*time.Hour).UnixNano()) / 1e9
-		if _, err := db.Exec(`UPDATE chunks SET created = ? WHERE text = ?`, ts, mem.Text); err != nil {
+		q, arg := `UPDATE chunks SET created = ? WHERE text = ?`, mem.Text
+		if mem.Source != "" {
+			q, arg = `UPDATE chunks SET created = ? WHERE source = ?`, mem.Source
+		}
+		if _, err := db.Exec(q, ts, arg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,7 +140,7 @@ func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
 		answerable++
 		rank := 0
 		for i, h := range res.VectorHits {
-			if byText[h.Text] == q.Want {
+			if keyOf(h) == q.Want {
 				rank = i + 1
 				break
 			}
@@ -140,9 +163,15 @@ func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
 		if rank != 1 {
 			got := "-"
 			if len(res.VectorHits) > 0 {
-				got = byText[res.VectorHits[0].Text]
+				got = keyOf(res.VectorHits[0])
 			}
 			misses = append(misses, fmt.Sprintf("  rank %d  %-55q want %-12s got %s", rank, q.Q, q.Want, got))
+			if os.Getenv("MEMPORT_EVAL_DEBUG") != "" {
+				for _, h := range res.VectorHits {
+					text := []rune(strings.Join(strings.Fields(h.Text), " "))
+					misses = append(misses, fmt.Sprintf("        %.3f %-12s %s", h.Score, keyOf(h), string(text[:min(90, len(text))])))
+				}
+			}
 		}
 	}
 	n := float64(answerable)

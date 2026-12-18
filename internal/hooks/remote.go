@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/redact"
+	"github.com/Bots/memport/internal/vectorstore"
 	"github.com/Bots/memport/internal/wiki"
 )
 
@@ -141,6 +143,19 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string { return e.Msg }
+
+// Recent lists the server's newest memories, those whose source starts
+// with sourcePrefix when it isn't empty. The server returns at most 500.
+func (r *Remote) Recent(limit int, sourcePrefix string) ([]vectorstore.Hit, error) {
+	q := url.Values{}
+	q.Set("limit", strconv.Itoa(limit))
+	if sourcePrefix != "" {
+		q.Set("source", sourcePrefix)
+	}
+	var out []vectorstore.Hit
+	err := r.do("GET", "/api/memories?"+q.Encode(), nil, &out)
+	return out, err
+}
 
 // Remember stores text on the server as a deliberate memory (not a
 // capture), scrubbing secrets here first.

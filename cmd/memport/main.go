@@ -142,6 +142,10 @@ func main() {
 
 	case "push":
 		cmdPush(rest)
+	case "distill":
+		cmdDistill(rest)
+	case "replay":
+		cmdReplay(rest)
 	case "prune":
 		cmdPrune(rest)
 	case "doctor":
@@ -198,6 +202,10 @@ usage:
   memport export <path> [--root PATH]
   memport push --remote URL --token-file FILE [--root PATH] [--dry-run]
   memport doctor                           check how agents here reach memport
+  memport distill [--dry-run] [--limit N] [--cmd CMD] [--remote URL --token-file FILE]
+                                           turn captured chats into short facts (runs claude -p)
+  memport replay <transcript.jsonl|prompts.txt>... [--save FILE] [--compare FILE] [-v]
+                                           what the recall hook would inject for real prompts
   memport prune [--dry-run] [--root PATH | --remote URL --token-file FILE]
                                            trash old captures today's filters would skip
   memport trash [--log] [--root PATH]      forgotten memories, restorable for 7 days

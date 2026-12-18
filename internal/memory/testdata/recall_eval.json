@@ -181,6 +181,36 @@
     {
       "key": "loadtest",
       "text": "The load test target is 2,000 checkouts per minute with p95 under 400 ms."
+    },
+    {
+      "key": "deploy-old",
+      "days_ago": 40,
+      "source": "hook:claude-code:eval-deploy-old",
+      "text": "User: how do we deploy the api?\n\nAssistant: Deploys go through the Jenkins job api-deploy: open it, pick the branch and click build. It takes about eight minutes."
+    },
+    {
+      "key": "deploy-new",
+      "days_ago": 3,
+      "source": "hook:claude-code:eval-deploy-new",
+      "text": "User: how do we deploy the api?\n\nAssistant: Jenkins is gone now: the api deploys from GitHub Actions on every merge to main, through the deploy-api workflow. It takes about four minutes."
+    },
+    {
+      "key": "node-old",
+      "days_ago": 60,
+      "source": "hermes:eval-node-old",
+      "text": "User: which node version does the frontend build use?\n\nAssistant: The frontend builds on Node 18; the version is pinned in .nvmrc and in the CI image."
+    },
+    {
+      "key": "node-new",
+      "days_ago": 4,
+      "source": "hermes:eval-node-new",
+      "text": "User: which node version does the frontend build use?\n\nAssistant: The frontend builds on Node 22 since the upgrade; the version is pinned in .nvmrc and in the CI image."
+    },
+    {
+      "key": "monitoring",
+      "days_ago": 12,
+      "source": "hook:claude-code:eval-monitoring",
+      "text": "User: can you set up monitoring and alerting for the ops box?\n\nAssistant: I set up the monitoring stack on the ops box today. Prometheus scrapes every service every 15 seconds and keeps 30 days of data on the local disk; anything older is downsampled into Thanos on the object store. Grafana sits behind the SSO proxy, and the dashboards live in the infra repo under grafana/dashboards so they are reviewed like code. Node exporter runs on every host and the blackbox exporter probes the public endpoints from two regions. For the logs I went with Loki rather than Elasticsearch because it is much cheaper to run and we mostly grep by service and request id anyway. Promtail ships journald and the container logs, and retention is 14 days. On alerting: the disk usage alert fires at 90 percent and pages through Opsgenie into the #ops-alerts Slack channel, while the 80 percent warning only posts to Slack without paging. Latency alerts use the p99 over five minutes per route, with a separate, looser threshold for the export endpoints since they stream large files. Certificates are checked daily and warn 21 days before expiry. I also added a dead man's switch so we notice if Alertmanager itself stops sending. Runbooks are linked from each alert annotation and live next to the dashboards. Next steps are tuning the noisy CPU alert on the batch workers and adding synthetic checks for the checkout flow, which I left as TODOs in the repo. The whole stack is deployed with the same Ansible playbook as the rest of the ops box, so rebuilding it from scratch takes about ten minutes."
     }
   ],
   "queries": [
@@ -415,6 +445,22 @@
     {
       "q": "how tall is mount everest",
       "want": ""
+    },
+    {
+      "q": "how do we deploy the api",
+      "want": "deploy-new"
+    },
+    {
+      "q": "which node version does the frontend use",
+      "want": "node-new"
+    },
+    {
+      "q": "where do the disk usage alerts go",
+      "want": "monitoring"
+    },
+    {
+      "q": "what is loki log retention",
+      "want": "monitoring"
     }
   ]
 }

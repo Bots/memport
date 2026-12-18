@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 
@@ -170,20 +171,50 @@ func (s *Store) currentVectors() ([]storedVec, error) {
 	return out, rows.Err()
 }
 
-// nearest returns the stored memory most similar to vec, and how similar.
-func nearest(vec []float32, among []storedVec) (int64, float32) {
+// copyOf returns a stored memory that text copies: one at least
+// threshold similar whose words include every word of text. Similarity
+// alone also matched an update: "the frontend builds on Node 22" scored
+// above 0.97 against the same turn saying Node 18, and the newer answer
+// was thrown away.
+func copyOf(vec []float32, text string, among []storedVec, threshold float32) (int64, bool) {
 	n := norm(vec)
 	if n == 0 {
-		return 0, 0
+		return 0, false
 	}
-	var best int64
-	var bestScore float32
+	var words map[string]bool
 	for _, v := range among {
-		if c := cosine(v.vec, vec, n); c > bestScore {
-			best, bestScore = v.id, c
+		if cosine(v.vec, vec, n) < threshold {
+			continue
+		}
+		if words == nil {
+			words = wordSet(text)
+		}
+		if coversWords(wordSet(v.txt), words) {
+			return v.id, true
 		}
 	}
-	return best, bestScore
+	return 0, false
+}
+
+// wordSet is the lowercased words and numbers of s.
+func wordSet(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		out[w] = true
+	}
+	return out
+}
+
+// coversWords says whether have holds every word in want.
+func coversWords(have, want map[string]bool) bool {
+	for w := range want {
+		if !have[w] {
+			return false
+		}
+	}
+	return true
 }
 
 // NearDuplicates lists memories that copy an older one (threshold is a
@@ -201,7 +232,7 @@ func (s *Store) NearDuplicates(threshold float32) ([]Dup, error) {
 	var out []Dup
 	var kept []storedVec
 	for _, v := range all { // oldest first
-		if id, score := nearest(v.vec, kept); score >= threshold {
+		if id, ok := copyOf(v.vec, v.txt, kept, threshold); ok {
 			out = append(out, Dup{ID: v.id, Of: id, Source: v.src, Text: v.txt})
 			continue
 		}
@@ -232,7 +263,7 @@ func (s *Store) AddManyNew(texts []string, source, tags string) (ids []int64, sk
 	now := float64(time.Now().UnixNano()) / 1e9
 	for i, text := range texts {
 		if s.realModel() {
-			if id, score := nearest(vecs[i], existing); score >= DuplicateCosine {
+			if id, ok := copyOf(vecs[i], text, existing, DuplicateCosine); ok {
 				skipped[i] = id
 				continue
 			}
@@ -772,21 +803,31 @@ func (s *Store) HasText(text string) (bool, error) {
 // ranked the day-old "full token" turn (0.602) above the current
 // "capture token" one (0.596); the two are 0.78 alike, while
 // neighbouring turns on other parts of the setup were 0.69.
+//
+// SameQuestionWins is the wider margin for two turns that answer the
+// same question word for word: asking it again is the clearest sign the
+// later answer replaces the earlier one ("Jenkins is gone now: the api
+// deploys from GitHub Actions" scored 0.010 under the Jenkins answer it
+// replaced). That check needs no embedding model, so it works on the
+// hash fallback too.
 const (
-	NewerWins = 0.01
-	SameTopic = 0.75
+	NewerWins        = 0.01
+	SameTopic        = 0.75
+	SameQuestionWins = 0.03
 )
 
-// PreferNewer reorders hits, sorted by score, so that of two neighbours
-// within NewerWins the newer comes first, when both are captured turns
-// on the same topic (SameTopic, real embedding model only) and the newer
-// is at least an hour newer (pieces of one turn keep their order).
+// PreferNewer reorders hits, sorted by score, so that of two captured
+// turns the newer comes first when it is at least an hour newer (pieces
+// of one turn keep their order) and either answers the same question
+// within SameQuestionWins, or is on the same topic (SameTopic, real
+// embedding model only) within NewerWins.
 // Notes saved on purpose are never reordered by date: fresh chatter
 // mustn't push down an older fact just for being newer.
 func (s *Store) PreferNewer(hits []Hit) {
-	if !s.realModel() || len(hits) < 2 {
+	if len(hits) < 2 {
 		return
 	}
+	real := s.realModel()
 	vecs := map[int64][]float32{}
 	vec := func(id int64) []float32 {
 		if v, ok := vecs[id]; ok {
@@ -801,7 +842,14 @@ func (s *Store) PreferNewer(hits []Hit) {
 		return vecs[id]
 	}
 	newer := func(a, b Hit) bool { // should b go before a
-		if a.Score-b.Score >= NewerWins || b.Created.Sub(a.Created) <= time.Hour || !Captured(a.Source) || !Captured(b.Source) {
+		gap := a.Score - b.Score
+		if gap >= SameQuestionWins || b.Created.Sub(a.Created) <= time.Hour || !Captured(a.Source) || !Captured(b.Source) {
+			return false
+		}
+		if sameQuestion(a.Text, b.Text) {
+			return true
+		}
+		if gap >= NewerWins || !real {
 			return false
 		}
 		va, vb := vec(a.ID), vec(b.ID)
@@ -819,6 +867,32 @@ func (s *Store) PreferNewer(hits []Hit) {
 			return
 		}
 	}
+}
+
+// sameQuestion says whether two captured turns answer the same
+// question: the same words in their "User: " lines, ignoring case and
+// punctuation, and at least three of them ("ok" asked twice is not a
+// topic).
+func sameQuestion(a, b string) bool {
+	qa, qb := turnQuestion(a), turnQuestion(b)
+	if qa == "" || qb == "" {
+		return false
+	}
+	wa, wb := wordSet(qa), wordSet(qb)
+	return len(wa) >= 3 && len(wa) == len(wb) && coversWords(wa, wb)
+}
+
+// turnQuestion is the question of a "User: …\n\nAssistant: …" turn.
+func turnQuestion(text string) string {
+	q, ok := strings.CutPrefix(text, "User: ")
+	if !ok {
+		return ""
+	}
+	q, _, ok = strings.Cut(q, "\n\nAssistant:")
+	if !ok {
+		return ""
+	}
+	return q
 }
 
 // TurnQuestion finds the question a piece of a captured turn answers:
@@ -912,6 +986,10 @@ func (s *Store) ReembedSomeStale(n int) (int, error) {
 // Small on purpose: with real embeddings a capture that matches much
 // better should still win.
 const CapturedWeight = 0.9
+
+// FactPrefix starts the source of a fact memport distill drew from
+// captured turns: "facts:" plus the turns' own source.
+const FactPrefix = "facts:"
 
 // Captured says whether source is an automatic capture (agent hooks,
 // the Hermes plugin) rather than something saved on purpose (CLI, web,

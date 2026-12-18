@@ -116,11 +116,31 @@ in the store pushes the right memory out of recall:
   mostly symbols and digits;
 - Claude Code's own recap when a session runs out of context;
 - near-copies of a stored memory (with real embeddings: cosine 0.97
-  or more).
+  or more, and no word the stored one lacks, so "Node 22" still
+  replaces "Node 18").
 
 `memport prune --dry-run` lists what in the store today's filters
 would have skipped; `memport prune` moves it to the trash. It only
 looks at automatic captures, never at notes saved on purpose.
+
+**Facts from chats.** Captured turns are conversation: the line that
+matters is often in the middle of a long reply. `memport distill`
+hands each finished session's new turns to a language model
+(`claude -p` on Haiku by default; `--cmd` or `MEMPORT_DISTILL_CMD`
+for another) and stores the one-line facts it gives back as saved
+notes, source `facts:<session>`, dated at the turns they came from.
+`--dry-run` shows them without storing; progress is kept per store, so
+the next run only reads new turns. It never runs on its own: it costs
+model calls, and the turns go to that model. Recall leaves out a
+session's own facts the same way it leaves out its own turns.
+
+**Check recall on real prompts.** `memport replay <transcript.jsonl>`
+runs every prompt of a Claude Code conversation through the recall
+hook, as that session, and counts what it would have injected. Save a
+baseline with `--save base.json`; after a change, `--compare base.json`
+lists the prompts that got more or lost everything, and exits 1 when
+the total grew over 10%. A text file of prompts, one per line, works
+too. Pasted keys are scrubbed from the report.
 
 **Check the wiring.** `memport doctor` reads every place an agent is
 connected (Claude Code hooks and MCP, Hermes's plugin and MCP) and
@@ -221,8 +241,11 @@ With the fallback, by keywords (BM25: rare words count, common ones
 don't, "deploys" matches "deploy"). The automatic recall hook only
 injects a memory that stands out from the store's typical match for
 that prompt, so an unrelated prompt gets nothing instead of the five
-nearest memories. `internal/memory/testdata/recall_eval.json` holds 58
-questions over 345 memories; measure a ranking change with
+nearest memories. When two chat turns answer the same question, the
+newer goes first unless the older matches clearly better.
+`internal/memory/testdata/recall_eval.json` holds 62 questions over
+350 memories, including updated answers and facts buried in long
+turns; measure a ranking change with
 `MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v`.
 
 `memport stats` names the embedder in use, and when it fell back it
@@ -352,6 +375,8 @@ memport pause / memport resume       # automatic capture off / on
 
 memport doctor                       # which store each agent uses, and what's stale
 memport prune --dry-run              # old captures today's filters would skip
+memport distill --dry-run            # facts a model would pull from captured chats
+memport replay <transcript.jsonl>    # what recall would inject for real prompts
 
 memport stats
 memport export backup.json           # every memory's text as JSON
