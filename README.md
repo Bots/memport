@@ -98,7 +98,11 @@ Recall injects nothing when nothing relevant enough is found
 (`--min-score`, default 0.25), rather than padding the prompt with
 noise. Notes saved on purpose (CLI, web, an agent's
 `memport_remember`) rank a little above captured turns, so the note
-that answers a question beats the turn that only asked it.
+that answers a question beats the turn that only asked it. It also
+skips replies with nothing to look up ("ok", "yes, do that", "saved
+it"), leaves out the asking session's own turns (the model already has
+them), and only adds a wiki page when the line it shows matches the
+prompt, not just one shared word somewhere on the page.
 
 **What capture skips.** Not every turn is worth a memory, and junk
 in the store pushes the right memory out of recall:

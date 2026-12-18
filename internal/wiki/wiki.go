@@ -579,6 +579,12 @@ type SearchResult struct {
 	Unreviewed bool // still tagged auto-filed: nobody (human or curator) has looked
 	Confirmed  bool // a human confirmed it
 	AgeDays    int  // days since created; 0 if unknown
+	// Keywords is how many words the query had once stop words were
+	// dropped, and LineHits how many of them the shown line contains (all
+	// of them when the line holds the whole query). Whoever pushes a match
+	// into a prompt unasked can demand more than an explicit search does.
+	Keywords int
+	LineHits int
 }
 
 // TrustLabel is a short note on how far to trust a page, e.g.
@@ -640,18 +646,18 @@ func (s *Store) Search(term string) ([]SearchResult, error) {
 			}
 			raw := string(b)
 			slug := strings.TrimSuffix(name, ".md")
-			line, score := "", 0
+			line, score, lineHits := "", 0, 0
 			if termLower != "" {
 				for _, l := range strings.Split(raw, "\n") {
 					if strings.Contains(strings.ToLower(l), termLower) {
-						line, score = strings.TrimSpace(l), len(kws)+1000
+						line, score, lineHits = strings.TrimSpace(l), len(kws)+1000, len(kws)
 						break
 					}
 				}
 			}
 			fm := ParseFrontmatter(raw)
 			if line == "" && need > 0 {
-				line, score = bestWordLine(slug, fm.Body, kws)
+				line, score, lineHits = bestWordLine(slug, fm.Body, kws)
 				if score < need {
 					continue
 				}
@@ -666,6 +672,8 @@ func (s *Store) Search(term string) ([]SearchResult, error) {
 				Confidence: fm.Fields["confidence"],
 				Unreviewed: hasTag(fm.Tags, "auto-filed"),
 				Confirmed:  hasTag(fm.Tags, "human-confirmed"),
+				Keywords:   len(kws),
+				LineHits:   lineHits,
 			}
 			r.AgeDays, _ = AgeDays(fm.Fields["created"], now)
 			found = append(found, scored{r, score})
@@ -698,15 +706,24 @@ func searchWords(text string) []string {
 }
 
 // searchKeywords is the query's distinct words, stop words left out.
+// Forms of one word ("embed", "embedded") count once, or a page with
+// that word alone would look like it matched two.
 func searchKeywords(q string) []string {
 	var out []string
-	seen := map[string]bool{}
 	for _, w := range searchWords(q) {
-		if searchStopWords[w] || seen[w] {
+		if searchStopWords[w] {
 			continue
 		}
-		seen[w] = true
-		out = append(out, w)
+		dup := false
+		for _, k := range out {
+			if wordMatches(k, w) || wordMatches(w, k) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, w)
+		}
 	}
 	return out
 }
@@ -730,10 +747,10 @@ func countKeywords(kws, words []string) int {
 
 // bestWordLine counts the query words found anywhere in the page (its
 // name included) and picks the body line, headings aside, with the most.
-func bestWordLine(slug, body string, kws []string) (string, int) {
+func bestWordLine(slug, body string, kws []string) (string, int, int) {
 	score := countKeywords(kws, append(searchWords(slug), searchWords(body)...))
 	if score == 0 {
-		return "", 0
+		return "", 0, 0
 	}
 	best, bestN, first := "", 0, ""
 	for _, l := range strings.Split(body, "\n") {
@@ -751,7 +768,7 @@ func bestWordLine(slug, body string, kws []string) (string, int) {
 	if best == "" {
 		best = first
 	}
-	return best, score
+	return best, score, bestN
 }
 
 // AgeDays is how many calendar days before now a page's "created" date

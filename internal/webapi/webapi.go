@@ -494,9 +494,10 @@ func apiHookCapture(w http.ResponseWriter, r *http.Request, t *Tenant) {
 
 func apiHookRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	var req struct {
-		Prompt   string  `json:"prompt"`
-		K        int     `json:"k"`
-		MinScore float32 `json:"min_score"`
+		Prompt     string  `json:"prompt"`
+		K          int     `json:"k"`
+		MinScore   float32 `json:"min_score"`
+		SkipSource string  `json:"skip_source"` // the asking agent's own session
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, errors.New(`want {"prompt": ...}`))
@@ -508,7 +509,7 @@ func apiHookRecall(w http.ResponseWriter, r *http.Request, t *Tenant) {
 	if req.MinScore <= 0 {
 		req.MinScore = hooks.DefaultMinScore
 	}
-	ctx, err := hooks.RecallContext(t.Mem, req.Prompt, req.K, req.MinScore)
+	ctx, err := hooks.RecallContextSkipping(t.Mem, req.Prompt, req.K, req.MinScore, req.SkipSource)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

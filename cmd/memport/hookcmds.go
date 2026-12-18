@@ -270,7 +270,7 @@ func readStdin() string {
 // memport-web server reached with an API token.
 type hookBackend interface {
 	Capture(text, source string) (hooks.CaptureResult, error)
-	RecallContext(query string, topK int, minScore float32) (string, error)
+	RecallContextSkipping(query string, topK int, minScore float32, skipSource string) (string, error)
 	Close() error
 }
 
@@ -279,8 +279,8 @@ type localBackend struct{ mem *memory.PortableMemory }
 func (l localBackend) Capture(text, source string) (hooks.CaptureResult, error) {
 	return hooks.Capture(l.mem, text, source)
 }
-func (l localBackend) RecallContext(q string, k int, min float32) (string, error) {
-	return hooks.RecallContext(l.mem, q, k, min)
+func (l localBackend) RecallContextSkipping(q string, k int, min float32, skip string) (string, error) {
+	return hooks.RecallContextSkipping(l.mem, q, k, min, skip)
 }
 func (l localBackend) Close() error { return l.mem.Close() }
 
@@ -335,11 +335,12 @@ func cmdHook(args []string) {
 		open := backendFlags(fs)
 		topK := fs.Int("top-k", 5, "max matches per tier")
 		minScore := fs.Float64("min-score", hooks.DefaultMinScore, "drop vector hits scoring below this")
+		skip := fs.String("skip-source", "", "leave out memories whose source starts with this (the agent's own session)")
 		parseFlags(fs, args[1:])
 		query := readStdin()
 		b := open()
 		defer b.Close()
-		out, err := b.RecallContext(query, *topK, float32(*minScore))
+		out, err := b.RecallContextSkipping(query, *topK, float32(*minScore), *skip)
 		if err != nil {
 			hookFail(err)
 		}
@@ -376,7 +377,11 @@ func cmdHookClaude(args []string) {
 	case "prompt":
 		b := open()
 		defer b.Close()
-		out, err := b.RecallContext(in.Prompt, 5, hooks.DefaultMinScore)
+		skip := ""
+		if in.SessionID != "" {
+			skip = source // this session's turns and its pre-compact archive
+		}
+		out, err := b.RecallContextSkipping(in.Prompt, 5, hooks.DefaultMinScore, skip)
 		if err != nil {
 			hookFail(err)
 		}
