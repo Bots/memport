@@ -765,6 +765,85 @@ func (s *Store) HasText(text string) (bool, error) {
 	return err == nil, err
 }
 
+// NewerWins is how close two matches' scores must be for the newer one
+// to go first, and SameTopic how similar their stored vectors must be.
+// Chat logs keep every version of an answer, and the old one often
+// scores the same as the current one: "which token do the hooks use"
+// ranked the day-old "full token" turn (0.602) above the current
+// "capture token" one (0.596); the two are 0.78 alike, while
+// neighbouring turns on other parts of the setup were 0.69.
+const (
+	NewerWins = 0.01
+	SameTopic = 0.75
+)
+
+// PreferNewer reorders hits, sorted by score, so that of two neighbours
+// within NewerWins the newer comes first, when both are captured turns
+// on the same topic (SameTopic, real embedding model only) and the newer
+// is at least an hour newer (pieces of one turn keep their order).
+// Notes saved on purpose are never reordered by date: fresh chatter
+// mustn't push down an older fact just for being newer.
+func (s *Store) PreferNewer(hits []Hit) {
+	if !s.realModel() || len(hits) < 2 {
+		return
+	}
+	vecs := map[int64][]float32{}
+	vec := func(id int64) []float32 {
+		if v, ok := vecs[id]; ok {
+			return v
+		}
+		var b []byte
+		if s.db.QueryRow(`SELECT vector FROM chunks WHERE id = ? AND model = ?`, id, s.embedder.Name()).Scan(&b) != nil {
+			vecs[id] = nil
+			return nil
+		}
+		vecs[id] = decodeVector(b)
+		return vecs[id]
+	}
+	newer := func(a, b Hit) bool { // should b go before a
+		if a.Score-b.Score >= NewerWins || b.Created.Sub(a.Created) <= time.Hour || !Captured(a.Source) || !Captured(b.Source) {
+			return false
+		}
+		va, vb := vec(a.ID), vec(b.ID)
+		return va != nil && vb != nil && len(va) == len(vb) && cosine(va, vb, norm(vb)) >= SameTopic
+	}
+	for pass := 0; pass < len(hits); pass++ {
+		swapped := false
+		for i := 0; i+1 < len(hits); i++ {
+			if newer(hits[i], hits[i+1]) {
+				hits[i], hits[i+1] = hits[i+1], hits[i]
+				swapped = true
+			}
+		}
+		if !swapped {
+			return
+		}
+	}
+}
+
+// TurnQuestion finds the question a piece of a captured turn answers:
+// the "User: ..." line of the first piece stored with it (same source,
+// same moment, lower id). Pieces stored before every piece repeated its
+// question are recalled alone otherwise. ok is false when hit is the
+// first piece itself or nothing matches.
+func (s *Store) TurnQuestion(h Hit) (string, bool) {
+	if strings.HasPrefix(h.Text, "User: ") {
+		return "", false
+	}
+	created := float64(h.Created.UnixNano()) / 1e9
+	var text string
+	err := s.db.QueryRow(`SELECT text FROM chunks WHERE source = ? AND id < ? AND abs(created - ?) < 0.001
+		AND text LIKE 'User: %' ORDER BY id LIMIT 1`, h.Source, h.ID, created).Scan(&text)
+	if err != nil {
+		return "", false
+	}
+	q, _, found := strings.Cut(strings.TrimPrefix(text, "User: "), "\n\nAssistant: ")
+	if !found {
+		return "", false
+	}
+	return strings.TrimSpace(q), true
+}
+
 // ReembedStale recomputes the vectors of chunks stored under another
 // embedding model, so they can be found again. Text, source, tags and
 // dates are untouched. It works in batches, each committed on its own,

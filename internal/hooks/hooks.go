@@ -16,7 +16,9 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Bots/memport/internal/memory"
 	"github.com/Bots/memport/internal/wiki"
@@ -200,6 +202,13 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 // are already in its context. Recalling them only repeated, minutes
 // later, what the model had just said.
 func RecallContextSkipping(mem *memory.PortableMemory, query string, topK int, minScore float32, skipSource string) (string, error) {
+	return RecallContextIn(mem, query, topK, minScore, skipSource, time.Local)
+}
+
+// RecallContextIn is RecallContextSkipping with memory dates written in
+// loc: a server runs in UTC, and its user's evening turns were dated
+// the next day.
+func RecallContextIn(mem *memory.PortableMemory, query string, topK int, minScore float32, skipSource string, loc *time.Location) (string, error) {
 	query = strings.TrimSpace(query)
 	if len(query) < 3 || IsAcknowledgement(query) {
 		return "", nil
@@ -223,8 +232,11 @@ func RecallContextSkipping(mem *memory.PortableMemory, query string, topK int, m
 	}
 	var lines []string
 	top := float32(0)
-	if len(hits) > 0 {
-		top = hits[0].Score
+	for _, h := range hits {
+		// the best score, wherever PreferNewer put it
+		if h.Score > top {
+			top = h.Score
+		}
 	}
 	for _, h := range hits {
 		// unasked context must stand out from the store's typical match,
@@ -233,7 +245,13 @@ func RecallContextSkipping(mem *memory.PortableMemory, query string, topK int, m
 			continue
 		}
 		text := strings.Join(strings.Fields(h.Text), " ")
-		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.Format("2006-01-02"), h.Score, truncate(text, 400)))
+		if q, ok := mem.Vector.TurnQuestion(h); ok {
+			// a piece from the middle of an answer, stored before pieces
+			// carried their question: say what it answered, and start it
+			// on a word
+			text = "User: " + memory.ShortenAtWord(strings.Join(strings.Fields(q), " "), 160) + " Assistant: […] " + fromWord(text)
+		}
+		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.In(loc).Format("2006-01-02"), h.Score, truncate(text, 400)))
 	}
 	lines = append(lines, wikiLines(res.WikiMatches)...)
 	if len(lines) == 0 {
@@ -243,6 +261,20 @@ func RecallContextSkipping(mem *memory.PortableMemory, query string, topK int, m
 }
 
 const recallHeader = "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n"
+
+// fromWord drops a leading partial word: old pieces began wherever a
+// byte count fell ("ngs you tell Hermes"). A piece starting with a
+// capital, a digit or markup is left alone.
+func fromWord(s string) string {
+	r, _ := utf8.DecodeRuneInString(s)
+	if !unicode.IsLower(r) {
+		return s
+	}
+	if i := strings.IndexByte(s, ' '); i > 0 && i < 30 {
+		return s[i+1:]
+	}
+	return s
+}
 
 // skipExtra is how many more hits are fetched when some will be left
 // out as the agent's own session, so the rest can still fill topK.
@@ -262,10 +294,20 @@ func init() {
 	}
 }
 
+// cannedPrompts are messages an app sends for the user, word for word:
+// recall on one only found another session's reply to the same words.
+var cannedPrompts = map[string]bool{
+	"Something went wrong while you were working. Please continue from where you left off.": true,
+	"Continue from where you left off.":                                                     true,
+}
+
 // IsAcknowledgement reports whether prompt is a short reply with
 // nothing in it to recall on: at most six words, all from ackWords, and
 // no question.
 func IsAcknowledgement(prompt string) bool {
+	if cannedPrompts[strings.TrimSpace(prompt)] {
+		return true
+	}
 	if strings.Contains(prompt, "?") {
 		return false
 	}
