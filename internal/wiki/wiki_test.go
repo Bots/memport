@@ -316,3 +316,10 @@ func TestAgeDaysCountsLocalCalendarDays(t *testing.T) {
 		t.Error("a bad date should not parse")
 	}
 }
+
+func TestSearchCountsWordFormsOnce(t *testing.T) {
+	kws := searchKeywords("embed failed: embedded deploys deploy")
+	if strings.Join(kws, " ") != "embed failed deploys" {
+		t.Fatalf("keywords = %q", kws)
+	}
+}

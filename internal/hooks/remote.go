@@ -245,14 +245,27 @@ func (r *Remote) Capture(text, source string) (CaptureResult, error) {
 }
 
 func (r *Remote) RecallContext(query string, topK int, minScore float32) (string, error) {
+	return r.RecallContextSkipping(query, topK, minScore, "")
+}
+
+// RecallContextSkipping is RecallContext leaving out memories whose
+// source starts with skipSource (see hooks.RecallContextSkipping). A
+// server older than this ignores skip_source.
+func (r *Remote) RecallContextSkipping(query string, topK int, minScore float32, skipSource string) (string, error) {
 	query = strings.TrimSpace(query)
-	if len(query) < 3 {
+	if len(query) < 3 || IsAcknowledgement(query) {
 		return "", nil
 	}
+	// the prompt leaves the machine like a capture does: scrubbed
+	query = redact.Text(query).Text
 	var out struct {
 		Context string `json:"context"`
 	}
-	err := r.post("/api/hook/recall", map[string]any{"prompt": query, "k": topK, "min_score": minScore}, &out)
+	req := map[string]any{"prompt": query, "k": topK, "min_score": minScore}
+	if skipSource != "" {
+		req["skip_source"] = skipSource
+	}
+	err := r.post("/api/hook/recall", req, &out)
 	lines := wikiLines(r.localWiki(query))
 	if len(lines) == 0 {
 		return out.Context, err

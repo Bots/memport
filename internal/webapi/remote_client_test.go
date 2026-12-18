@@ -173,3 +173,37 @@ func TestRemoteRecallIncludesLocalWiki(t *testing.T) {
 		t.Fatal("SetWiki created a folder")
 	}
 }
+
+func TestRemoteRecallSkipsOwnSession(t *testing.T) {
+	e := newHostedEnv(t, 0)
+	capture, _ := e.newToken(e.cb, "hooks", "capture")
+	srv := httptest.NewServer(e.h)
+	defer srv.Close()
+	tf := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tf, []byte(capture+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := hooks.LoadRemote(srv.URL, tf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetSpoolDir(t.TempDir())
+	for src, turn := range map[string]string{
+		"hook:claude-code:old": hooks.Turn("what port does the staging dashboard use", "Port 8443, behind the VPN."),
+		"hook:claude-code:now": hooks.Turn("staging dashboard port again", "Still port 8443 on the staging dashboard."),
+	} {
+		if res, err := r.Capture(turn, src); err != nil || !res.Stored {
+			t.Fatalf("capture %s: %+v %v", src, res, err)
+		}
+	}
+	out, err := r.RecallContextSkipping("staging dashboard port", 5, 0.25, "hook:claude-code:now")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "Still port 8443") || !strings.Contains(out, "behind the VPN") {
+		t.Errorf("server didn't skip the asking session:\n%s", out)
+	}
+	if out, _ := r.RecallContextSkipping("k done", 5, 0.25, ""); out != "" {
+		t.Errorf("acknowledgement recalled: %q", out)
+	}
+}

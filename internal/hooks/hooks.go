@@ -192,20 +192,41 @@ func notWorthKeeping(text string) string {
 // it never says "(nothing found)": an empty hook output means the
 // agent's prompt is untouched.
 func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore float32) (string, error) {
+	return RecallContextSkipping(mem, query, topK, minScore, "")
+}
+
+// RecallContextSkipping is RecallContext leaving out memories whose
+// source starts with skipSource: the agent's own session, whose turns
+// are already in its context. Recalling them only repeated, minutes
+// later, what the model had just said.
+func RecallContextSkipping(mem *memory.PortableMemory, query string, topK int, minScore float32, skipSource string) (string, error) {
 	query = strings.TrimSpace(query)
-	if len(query) < 3 {
+	if len(query) < 3 || IsAcknowledgement(query) {
 		return "", nil
 	}
-	res, err := mem.Recall(query, topK)
+	fetch := topK
+	if skipSource != "" {
+		fetch += skipExtra
+	}
+	res, err := mem.Recall(query, fetch)
 	if err != nil {
 		return "", err
 	}
+	hits := res.VectorHits[:0:0]
+	for _, h := range res.VectorHits {
+		if skipSource != "" && strings.HasPrefix(h.Source, skipSource) {
+			continue
+		}
+		if len(hits) < topK {
+			hits = append(hits, h)
+		}
+	}
 	var lines []string
 	top := float32(0)
-	if len(res.VectorHits) > 0 {
-		top = res.VectorHits[0].Score
+	if len(hits) > 0 {
+		top = hits[0].Score
 	}
-	for _, h := range res.VectorHits {
+	for _, h := range hits {
 		// unasked context must stand out from the store's typical match,
 		// not just clear a score that means different things per model
 		if !h.Relevant(top, minScore) {
@@ -223,12 +244,54 @@ func RecallContext(mem *memory.PortableMemory, query string, topK int, minScore 
 
 const recallHeader = "Relevant memories from memport (saved in earlier sessions, possibly by other agents; may be out of date):\n"
 
+// skipExtra is how many more hits are fetched when some will be left
+// out as the agent's own session, so the rest can still fill topK.
+const skipExtra = 10
+
+// ackWords are the words of a reply that only answers the assistant:
+// "yes, do that", "k done", "saved it". A prompt made only of them has
+// nothing to look up, and recall on it found whatever shared a word.
+var ackWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`yes yeah yep yup ya ok okay k kk sure fine cool nice great good perfect
+		thanks thank thx ty no nope nah not yet now later soon please pls go ahead do it that this those these
+		done did i we you just all set right correct agreed sounds looks lgtm works worked fixed saved replaced
+		keep for the a an and so then alright got continue proceed same again`) {
+		ackWords[w] = true
+	}
+}
+
+// IsAcknowledgement reports whether prompt is a short reply with
+// nothing in it to recall on: at most six words, all from ackWords, and
+// no question.
+func IsAcknowledgement(prompt string) bool {
+	if strings.Contains(prompt, "?") {
+		return false
+	}
+	words := strings.FieldsFunc(strings.ToLower(prompt), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\''
+	})
+	if len(words) == 0 || len(words) > 6 {
+		return false
+	}
+	for _, w := range words {
+		if !ackWords[strings.Trim(w, "'")] {
+			return false
+		}
+	}
+	return true
+}
+
 // wikiLines formats up to three wiki matches for a recall block.
 func wikiLines(matches []wiki.SearchResult) []string {
 	var lines []string
 	for _, w := range matches {
 		if len(lines) == 3 {
 			break
+		}
+		if !pushWorthy(w) {
+			continue
 		}
 		// An unreviewed page nobody has looked at for weeks stops being
 		// pushed into every prompt: if the review queue is ignored, its
@@ -244,6 +307,29 @@ func wikiLines(matches []wiki.SearchResult) []string {
 		lines = append(lines, fmt.Sprintf("- wiki %s: %s", where, truncate(strings.TrimSpace(w.Line), 200)))
 	}
 	return lines
+}
+
+// pushWorthy is the bar a wiki match must clear to go into a prompt
+// nobody asked about, higher than an explicit search's:
+//   - the line shown must hold two of the query's words (or its only
+//     one; a quarter of them for a long prompt): a page sharing one
+//     common word somewhere ("saved", "testing") was most of what got
+//     injected before;
+//   - an unreviewed auto-filed query page is left out. Those are
+//     captured turns filed as notes, so their text is already a memory,
+//     recalled by meaning and ranked with the rest.
+func pushWorthy(w wiki.SearchResult) bool {
+	need := 2
+	if long := (w.Keywords + 3) / 4; long > need {
+		need = long // a long prompt (a pasted error) shares two words with too much
+	}
+	if w.Keywords < need {
+		need = w.Keywords
+	}
+	if need == 0 || w.LineHits < need {
+		return false
+	}
+	return !(w.Unreviewed && w.Category == "queries")
 }
 
 // keepEnds shortens s to about n bytes by cutting from the middle: the

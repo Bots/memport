@@ -96,8 +96,13 @@ class MemportProvider(MemoryProvider):
             return ""
         return proc.stdout.strip()
 
-    def _recall(self, query: str) -> str:
-        return self._run(["recall", "--top-k", "5"], query, _RECALL_TIMEOUT)
+    def _recall(self, query: str, session_id: str = "") -> str:
+        args = ["recall", "--top-k", "5"]
+        sid = session_id or self._session_id
+        if sid:
+            # this session's turns are already in Hermes's context
+            args += ["--skip-source", f"hermes:{sid}"]
+        return self._run(args, query, _RECALL_TIMEOUT)
 
     # -- automatic capture ------------------------------------------------
 
@@ -139,14 +144,14 @@ class MemportProvider(MemoryProvider):
             cached = self._cache.pop(session_id, None)
         if cached is not None:
             return cached
-        return self._recall(query)
+        return self._recall(query, session_id)
 
     def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
         if is_trivial_prompt(query):
             return
 
         def _warm() -> None:
-            text = self._recall(query)
+            text = self._recall(query, session_id)
             if text:
                 with self._cache_lock:
                     self._cache[session_id] = text
