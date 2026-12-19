@@ -69,21 +69,33 @@ func Capture(mem *memory.PortableMemory, text, source string) (CaptureResult, er
 	if mem.CapturePaused() {
 		return CaptureResult{Skipped: "capture paused"}, nil
 	}
-	text = strings.TrimSpace(StripPastes(text))
-	if len(text) < minCaptureChars {
-		return CaptureResult{Skipped: "trivial"}, nil
-	}
-	if why := notWorthKeeping(text); why != "" {
+	text, why := Prepare(text)
+	if why != "" {
 		return CaptureResult{Skipped: why}, nil
-	}
-	if len(text) > MaxCaptureChars {
-		text = keepEnds(text, MaxCaptureChars)
 	}
 	res, err := mem.Remember(text, source)
 	if err != nil {
 		return CaptureResult{}, err
 	}
 	return CaptureResult{Stored: res.Stored, Skipped: res.Reason, Redacted: res.Redacted}, nil
+}
+
+// Prepare gets a turn ready to store the way every capture does: pastes
+// cut out, long turns cut to MaxCaptureChars, and turns not worth
+// keeping turned away with the reason why. Importers use it too, so an
+// imported turn matches the one a hook already captured.
+func Prepare(text string) (kept, skipped string) {
+	text = strings.TrimSpace(StripPastes(strings.TrimSpace(text)))
+	if len(text) < minCaptureChars {
+		return "", "trivial"
+	}
+	if why := notWorthKeeping(text); why != "" {
+		return "", why
+	}
+	if len(text) > MaxCaptureChars {
+		text = keepEnds(text, MaxCaptureChars)
+	}
+	return text, ""
 }
 
 // pasteBlock matches text a user pasted into the chat, as Claude Code
@@ -426,8 +438,9 @@ func ReadClaudeInput(r io.Reader) (ClaudeInput, error) {
 }
 
 type transcriptEntry struct {
-	Type   string `json:"type"`
-	IsMeta bool   `json:"isMeta"`
+	Type      string    `json:"type"`
+	IsMeta    bool      `json:"isMeta"`
+	Timestamp time.Time `json:"timestamp"`
 	// IsCompactSummary marks the summary Claude Code writes when a
 	// session runs out of context: its own recap, not something the user
 	// said, and long enough to bury the turns around it.
@@ -440,6 +453,7 @@ type transcriptEntry struct {
 
 type msg struct {
 	role, text string
+	at         time.Time
 }
 
 // readTranscript returns the user/assistant text of a Claude Code
@@ -471,7 +485,10 @@ func readTranscript(path string) ([]msg, error) {
 				strings.HasPrefix(text, "<task-notification")) { // a background task finishing, not the user
 			continue
 		}
-		out = append(out, msg{role: e.Type, text: text})
+		if e.Type == "user" && strings.HasPrefix(text, "[Request interrupted by user") {
+			continue // Claude Code noting the user hit escape
+		}
+		out = append(out, msg{role: e.Type, text: text, at: e.Timestamp})
 	}
 	return out, sc.Err()
 }
@@ -524,6 +541,32 @@ func LastTurn(transcriptPath string) (user, assistant string, err error) {
 		a = append(a, m.text)
 	}
 	return msgs[last].text, strings.Join(a, "\n\n"), nil
+}
+
+// TimedTurn is one exchange of a transcript: a prompt, the last thing
+// the agent said before the next one, and when the prompt was sent.
+type TimedTurn struct {
+	User, Assistant string
+	At              time.Time
+}
+
+// TranscriptTurns splits a Claude Code transcript into turns the way the
+// stop hook captures them: each prompt with the agent's final message.
+func TranscriptTurns(transcriptPath string) ([]TimedTurn, error) {
+	msgs, err := readTranscript(transcriptPath)
+	if err != nil {
+		return nil, err
+	}
+	var out []TimedTurn
+	for _, m := range msgs {
+		switch {
+		case m.role == "user":
+			out = append(out, TimedTurn{User: m.text, At: m.at})
+		case len(out) > 0:
+			out[len(out)-1].Assistant = m.text
+		}
+	}
+	return out, nil
 }
 
 // Tail returns the last n messages as "role: text" lines, each capped,

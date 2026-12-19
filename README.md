@@ -171,6 +171,41 @@ machine (`MEMPORT_WIKI_PATH`), so your notes stay local and still come
 up. `memport push` keeps each memory's source and date and skips
 what the server already has.
 
+### Bring what other assistants know
+
+`memport import` reads another assistant's data export, so nothing
+starts from zero:
+
+```bash
+memport import --dry-run chatgpt-export.zip     # what it found, what it would store
+memport import chatgpt-export.zip               # ChatGPT: chats, saved memories, custom instructions
+memport import claude-export.zip                # Claude.ai: chats and Claude's memory
+memport import MyActivity.json                  # Gemini, from Google Takeout (My Activity > Gemini Apps)
+memport import ~/.claude/projects               # Claude Code sessions from before the hooks were in
+memport import --source chatgpt memories.txt    # any list of memories, one per line
+memport import backup.json                      # a memport export
+```
+
+Get the exports here:
+- **ChatGPT:** Settings > Data controls > Export data.
+- **Claude.ai:** Settings > Privacy > Export data.
+- **Gemini:** takeout.google.com, My Activity, Gemini Apps, as JSON.
+
+Saved memories and custom instructions are stored as notes, which
+recall ranks above chat. The ChatGPT export doesn't list its saved
+memories outright, so they are rebuilt from the "remember this" calls
+and the memory snapshots inside the chats. If you have the list from
+Settings > Personalization > Manage memories, import that too.
+
+Chats are stored the way a hook captures them: one turn at a time,
+dated when it happened, with small talk and pasted dumps left out and
+secrets scrubbed before anything leaves the machine. Only the branch
+you last saw is kept, not regenerated answers. For Claude Code
+sessions, turns the hook already captured are skipped, and running an
+import again only adds what's new. `--since 2025-01-01` leaves out
+older history, and `--remote URL --token-file FILE` imports into a
+server (a full token: a capture token can't).
+
 ### Safety: secrets, forgetting, pausing
 
 Automatic capture means whatever gets pasted into a chat would be
@@ -375,6 +410,7 @@ memport pause / memport resume       # automatic capture off / on
 
 memport doctor                       # which store each agent uses, and what's stale
 memport prune --dry-run              # old captures today's filters would skip
+memport import chatgpt-export.zip   # ChatGPT, Claude.ai, Gemini exports, old transcripts, memory lists
 memport distill --dry-run            # facts a model would pull from captured chats
 memport replay <transcript.jsonl>    # what recall would inject for real prompts
 

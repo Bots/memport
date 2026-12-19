@@ -1,0 +1,5 @@
+{"type":"user","timestamp":"2025-09-01T10:00:00Z","message":{"role":"user","content":"Which port does the staging API listen on?"}}
+{"type":"assistant","timestamp":"2025-09-01T10:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"Let me check the compose file."},{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}
+{"type":"user","timestamp":"2025-09-01T10:00:04Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ports: 8081"}]}}
+{"type":"assistant","timestamp":"2025-09-01T10:00:06Z","message":{"role":"assistant","content":[{"type":"text","text":"Staging API listens on port 8081, set in compose.yml."}]}}
+{"type":"user","timestamp":"2025-09-01T10:01:00Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}

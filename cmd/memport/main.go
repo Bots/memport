@@ -142,6 +142,8 @@ func main() {
 
 	case "push":
 		cmdPush(rest)
+	case "import":
+		cmdImport(rest)
 	case "distill":
 		cmdDistill(rest)
 	case "replay":
@@ -201,6 +203,7 @@ usage:
   memport --version
   memport export <path> [--root PATH]
   memport push --remote URL --token-file FILE [--root PATH] [--dry-run]
+  memport import <chatgpt.zip|claude.zip|MyActivity.json|transcripts/|memories.txt>... [--dry-run] [--since DATE] [--remote URL --token-file FILE]
   memport doctor                           check how agents here reach memport
   memport distill [--dry-run] [--limit N] [--cmd CMD] [--remote URL --token-file FILE]
                                            turn captured chats into short facts (runs claude -p)

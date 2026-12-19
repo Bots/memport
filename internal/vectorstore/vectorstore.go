@@ -991,11 +991,24 @@ const CapturedWeight = 0.9
 // captured turns: "facts:" plus the turns' own source.
 const FactPrefix = "facts:"
 
-// Captured says whether source is an automatic capture (agent hooks,
-// the Hermes plugin) rather than something saved on purpose (CLI, web,
-// an agent's memport_remember).
+// ImportedChatPrefixes are the sources of chats imported from other
+// assistants' exports (memport import): raw conversation, like a
+// capture.
+var ImportedChatPrefixes = []string{"chatgpt:", "claude-ai:", "gemini:"}
+
+// Captured says whether source is raw conversation (agent hooks, the
+// Hermes plugin, imported chats) rather than something saved on purpose
+// (CLI, web, an agent's memport_remember, imported saved memories).
 func Captured(source string) bool {
-	return strings.HasPrefix(source, "hook:") || strings.HasPrefix(source, "hermes:")
+	if strings.HasPrefix(source, "hook:") || strings.HasPrefix(source, "hermes:") {
+		return true
+	}
+	for _, p := range ImportedChatPrefixes {
+		if strings.HasPrefix(source, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // minForLift: below this many memories, Lift is just Score.
