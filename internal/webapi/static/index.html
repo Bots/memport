@@ -37,6 +37,7 @@
       <a href="#how">How it works</a>
       <a href="#architecture">Architecture</a>
       <a href="#capture">Capture</a>
+      <a href="#tested">Tested</a>
       <a href="#install">Install</a>
       <a href="#join" data-signups hidden>Request access</a>
       <a href="https://github.com/Bots/memport">GitHub</a>
@@ -48,6 +49,7 @@
         <a href="#how">How it works</a>
         <a href="#architecture">Architecture</a>
         <a href="#capture">Capture</a>
+      <a href="#tested">Tested</a>
         <a href="#install">Install</a>
         <a href="#join" data-signups hidden>Request access</a>
         <a href="https://github.com/Bots/memport">GitHub</a>
@@ -253,9 +255,59 @@ memport stats
   </div>
 </section>
 
+<section id="tested" class="section">
+  <div class="wrap">
+    <p class="section-kicker mono">05 / tested</p>
+    <h2>Measured, not promised.</h2>
+    <p class="section-lede">Three kinds of tests: a fixed recall exam that runs with the test suite, real sessions replayed against a live server, and the token count those sessions actually paid. Numbers are from v0.1.5, December 2026.</p>
+    <div class="results-wrap">
+      <table class="results">
+        <caption class="mono">recall exam / 62 questions over 350 memories (50 real, 300 everyday filler turns)</caption>
+        <thead><tr><th scope="col"></th><th scope="col">Ollama</th><th scope="col">word match</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">right memory ranked first</th><td><b>94%</b></td><td>85%</td></tr>
+          <tr><th scope="row">right memory in the top 5</th><td><b>98%</b></td><td>94%</td></tr>
+          <tr><th scope="row">hook hands the agent the answer</th><td><b>94%</b></td><td>87%</td></tr>
+          <tr><th scope="row">filler lines added per question</th><td>0.26</td><td><b>0.06</b></td></tr>
+          <tr><th scope="row">lines added when there is no answer (8 questions)</th><td>0.62</td><td><b>0.12</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="fine">The exam includes the hard cases: an answer that changed later (the newer one has to win), a fact buried in a long reply, and questions nothing in memory can answer. Ollama finds more but adds more filler too. The suite fails if the word-match numbers ever drop below their floor, so ranking only moves up. Still missed: a single fact in the middle of a long answer.</p>
+    <div class="tier-grid">
+      <article class="tier">
+        <div class="tier-head"><span class="mono tier-num">A</span><h3>What it costs</h3></div>
+        <p>123 real prompts from three Claude Code sessions, run through the live recall hook:</p>
+<pre class="snippet">avg per prompt     <span class="y">~140</span> tokens
+when it adds any   ~240 tokens
+most ever          ~525 tokens
+got nothing        51 of 123</pre>
+        <p>Saving each turn costs no model tokens: it's embedded on the server. The MCP tools add about 500 tokens once per session.</p>
+      </article>
+      <article class="tier">
+        <div class="tier-head"><span class="mono tier-num">B</span><h3>Real sessions, replayed</h3></div>
+        <p><code>memport replay</code> reruns a session's prompts against your memory and reports what recall would inject. Save a baseline and it fails the moment recall gets 10% noisier.</p>
+<pre class="snippet">memport replay --save base.json session.jsonl
+memport replay --compare base.json session.jsonl
+baseline 17 lines, now 17: <span class="y">exit 0</span></pre>
+        <p>Short replies like "yes, ship it" get nothing, so a quick go-ahead doesn't drag old chats in.</p>
+      </article>
+      <article class="tier">
+        <div class="tier-head"><span class="mono tier-num">C</span><h3>Facts from chats</h3></div>
+        <p><code>memport distill</code> has a small model pull plain facts out of finished sessions. Tried on a copy of a real memory:</p>
+<pre class="snippet">17 sessions  -&gt; <span class="y">149</span> facts, ~4 min
+prompts with no recall  33 -&gt; 28
+right fact beats a fragment: yes
+short commands: noisier</pre>
+        <p>Better answers to real questions, but short commands can pull in unrelated facts, so it's off until you run it.</p>
+      </article>
+    </div>
+    <p class="fine">169 Go tests across capture, recall, scrubbing, accounts and the web API. Run the exam yourself: <code>MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v</code>.</p>
+  </div>
+</section>
 <section id="install" class="section">
   <div class="wrap">
-    <p class="section-kicker mono">05 / install</p>
+    <p class="section-kicker mono">06 / install</p>
     <h2>Download it. Wire it in once. Forget about it.</h2>
 <pre class="snippet big"><span class="muted"># 1. get the binaries: Linux, macOS or Windows, from</span>
 <span class="muted">#    github.com/Bots/memport/releases (static, no runtime needed)</span>
@@ -282,7 +334,7 @@ memport doctor</pre>
 <section id="join" class="section" data-signups hidden>
   <div class="wrap split">
     <div>
-      <p class="section-kicker mono">06 / hosted</p>
+      <p class="section-kicker mono">07 / hosted</p>
       <h2>Want a memory here?</h2>
       <p>This server hosts memport for a few people. Ask for an account and you'll get a personal link once you're let in. Each account's memory is its own: other accounts can't see it, and the admin pages show only email addresses and how much space each account uses. It isn't encrypted with a key only you hold, so whoever runs the server could read the files, as with any hosted service.</p>
       <p class="muted">Or skip the waiting: memport is one binary that runs on your own machine. <a href="/privacy.html">What this server keeps</a>.</p>
