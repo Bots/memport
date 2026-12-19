@@ -333,3 +333,19 @@
 @media (max-width: 420px) { .terminal-body { font-size: 0.68rem; } }
 @media (max-width: 640px) { .mnav { display: block; } }
 .watch { max-width: 1040px; }
+
+/* test results */
+.results-wrap { overflow-x: auto; border: 1px solid var(--border); margin-bottom: 0.5rem; }
+.results { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.results caption { text-align: left; padding: 0.9rem 1.2rem; color: var(--text-faint); font-size: 0.75rem; border-bottom: 1px solid var(--border); }
+.results th, .results td { padding: 0.65rem 1.2rem; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.results tbody tr:last-child th, .results tbody tr:last-child td { border-bottom: 0; }
+.results thead th { font-family: var(--font-mono); font-size: 0.75rem; font-weight: 500; color: var(--text-faint); }
+.results tbody th { font-family: inherit; font-size: 0.95rem; text-transform: none; letter-spacing: normal; font-weight: 400; color: var(--text-dim); white-space: normal; }
+.results td { font-family: var(--font-mono); color: var(--text-dim); }
+.results td b { color: var(--yellow); font-weight: 500; }
+#tested .tier-grid { margin-top: 2.5rem; }
+@media (max-width: 640px) {
+  .results th, .results td { padding: 0.6rem 0.7rem; }
+  .results tbody th { font-size: 0.88rem; }
+}
