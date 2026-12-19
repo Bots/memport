@@ -1,0 +1,9 @@
+[
+  {"uuid": "cl-1", "name": "Garden irrigation", "created_at": "2025-03-02T09:00:00Z", "account": {"uuid": "a"},
+   "chat_messages": [
+     {"uuid": "1", "sender": "human", "text": "What drip emitter rate should I use for tomatoes in raised beds?", "created_at": "2025-03-02T09:00:00Z", "content": [{"type": "text", "text": "What drip emitter rate should I use for tomatoes in raised beds?"}]},
+     {"uuid": "2", "sender": "assistant", "text": "", "created_at": "2025-03-02T09:00:05Z", "content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Use 2 litre per hour emitters, two per plant, and water 30 minutes in the early morning."}]},
+     {"uuid": "3", "sender": "human", "text": "thanks", "created_at": "2025-03-02T09:01:00Z", "content": []},
+     {"uuid": "4", "sender": "assistant", "text": "Anytime!", "created_at": "2025-03-02T09:01:02Z", "content": []}
+   ]}
+]

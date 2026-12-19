@@ -433,6 +433,10 @@ const (
 // ...") too long for one piece keeps its question on every piece: a
 // piece from the middle of an answer used to be recalled with nothing
 // saying what it answered, and embedded without that context too.
+// ChunkTurn splits a turn into the pieces Remember stores, so an
+// importer can store a dated turn exactly as a capture would have.
+func ChunkTurn(text string) []string { return chunkTurn(text) }
+
 func chunkTurn(text string) []string {
 	if len(text) <= chunkSize {
 		return chunking.ChunkText(text, chunkSize, chunkOverlap)

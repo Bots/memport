@@ -1,0 +1,31 @@
+[
+  {
+    "title": "Postgres backups",
+    "create_time": 1714550400.0,
+    "conversation_id": "c-pg",
+    "current_node": "n6",
+    "mapping": {
+      "root": {"id": "root", "message": null, "parent": null, "children": ["n0"]},
+      "n0": {"id": "n0", "parent": "root", "children": ["n1"], "message": {"author": {"role": "system"}, "create_time": null, "content": {"content_type": "text", "parts": [""]}, "metadata": {"is_visually_hidden_from_conversation": true}}},
+      "n1": {"id": "n1", "parent": "n0", "children": ["n2"], "message": {"author": {"role": "user"}, "create_time": 1714550401.0, "content": {"content_type": "user_editable_context", "user_profile": "I run a small homelab on Proxmox.", "user_instructions": "Be blunt, skip the pleasantries."}, "metadata": {"is_visually_hidden_from_conversation": true}}},
+      "n2": {"id": "n2", "parent": "n1", "children": ["n3a", "n3"], "message": {"author": {"role": "user"}, "create_time": 1714550402.0, "content": {"content_type": "text", "parts": ["How should I back up the Postgres 16 database on my Proxmox box every night?"]}, "metadata": {}}},
+      "n3a": {"id": "n3a", "parent": "n2", "children": [], "message": {"author": {"role": "assistant"}, "create_time": 1714550403.0, "recipient": "all", "content": {"content_type": "text", "parts": ["An old draft answer that was regenerated away and should never be imported."]}, "metadata": {}}},
+      "n3": {"id": "n3", "parent": "n2", "children": ["n4"], "message": {"author": {"role": "assistant"}, "create_time": 1714550404.0, "recipient": "bio", "content": {"content_type": "text", "parts": ["User runs Postgres 16 on a Proxmox homelab."]}, "metadata": {}}},
+      "n4": {"id": "n4", "parent": "n3", "children": ["n5"], "message": {"author": {"role": "tool", "name": "bio"}, "create_time": 1714550405.0, "recipient": "all", "content": {"content_type": "text", "parts": ["Model set context updated."]}, "metadata": {}}},
+      "n5": {"id": "n5", "parent": "n4", "children": ["n6"], "message": {"author": {"role": "assistant"}, "create_time": 1714550406.0, "recipient": "python", "content": {"content_type": "code", "text": "print(1)"}, "metadata": {}}},
+      "n6": {"id": "n6", "parent": "n5", "children": [], "message": {"author": {"role": "assistant"}, "create_time": 1714550407.0, "recipient": "all", "content": {"content_type": "text", "parts": ["Use pg_dump with a systemd timer at 02:00 and keep 14 days of dumps on the NAS share."]}, "metadata": {}}}
+    }
+  },
+  {
+    "title": "Hi",
+    "create_time": 1717228800.0,
+    "id": "c-hi",
+    "current_node": "m3",
+    "mapping": {
+      "m0": {"id": "m0", "parent": null, "children": ["m1"], "message": {"author": {"role": "user"}, "create_time": 1717228801.0, "content": {"content_type": "model_editable_context", "model_set_context": "1. [2024-05-01]. User runs Postgres 16 on a Proxmox homelab.\n\n2. [2024-05-20]. Prefers Go over Python for small tools."}, "metadata": {}}},
+      "m1": {"id": "m1", "parent": "m0", "children": ["m2"], "message": {"author": {"role": "user"}, "create_time": 1717228802.0, "content": {"content_type": "multimodal_text", "parts": [{"content_type": "image_asset_pointer", "asset_pointer": "file-service://x"}, "yo"]}, "metadata": {}}},
+      "m2": {"id": "m2", "parent": "m1", "children": ["m3"], "message": {"author": {"role": "assistant"}, "create_time": 1717228803.0, "recipient": "all", "content": {"content_type": "text", "parts": ["Hey, what's up?"]}, "metadata": {}}},
+      "m3": {"id": "m3", "parent": "m2", "children": [], "message": {"author": {"role": "user"}, "create_time": 1717228804.0, "content": {"content_type": "text", "parts": ["why does the deploy script fail on the staging box after the upgrade?"]}, "metadata": {}}}
+    }
+  }
+]
