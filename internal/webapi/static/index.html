@@ -115,12 +115,12 @@
 
 <section id="watch" class="section">
   <div class="wrap">
-    <p class="section-kicker mono">watch / 40 seconds</p>
-    <h2>See it with Hermes.</h2>
+    <p class="section-kicker mono">watch / one minute</p>
+    <h2>How it works, in a minute.</h2>
     <div class="watch">
-      <video class="watch-video" controls preload="none" playsinline poster="/memport-walkthrough-poster.jpg" width="1280" height="720">
-        <source src="/memport-walkthrough.mp4" type="video/mp4">
-        <a href="/memport-walkthrough.mp4">Download the video (MP4, 2.3 MB)</a>
+      <video class="watch-video" controls preload="none" playsinline poster="/memport-walkthrough-poster.jpg?v=2" width="1280" height="720">
+        <source src="/memport-walkthrough.mp4?v=2" type="video/mp4">
+        <a href="/memport-walkthrough.mp4">Download the video (MP4, 2.5 MB)</a>
       </video>
     </div>
   </div>
@@ -169,7 +169,7 @@
           <li><strong>After each turn, the agent hands it over.</strong> Claude Code and Hermes do it through hooks; MCP agents save what they decide is worth keeping. Nobody says "remember this".</li>
           <li><strong>Junk is left out and secrets are removed.</strong> Replies that only say "no idea", small talk, pasted logs and near-copies of what's already there aren't kept. API keys, tokens and passwords are scrubbed before anything is written.</li>
           <li><strong>It's kept in one place.</strong> A folder on your computer, or your memport server, never both: two stores means one agent never sees what another saved. <code>memport doctor</code> checks that every agent points at the same one.</li>
-          <li><strong>Before each reply, memport looks back.</strong> It finds the memories and notes closest in meaning to the new prompt and hands them to the agent. When nothing is relevant enough, it adds nothing.</li>
+          <li><strong>Before each reply, memport looks back.</strong> It finds the memories and notes closest in meaning to the new prompt and hands them to the agent. A memory only goes in if it stands clear of the other close matches, so when nothing really fits, it adds nothing. Short commands like "merged" or "push and open PR" only get saved notes, never an old chat about some other branch.</li>
         </ol>
         <p class="fine">Every program, file and security layer, in detail: <a href="https://github.com/Bots/memport/blob/main/docs/architecture.md">docs/architecture.md</a>.</p>
       </div>
@@ -189,6 +189,7 @@
         <button role="tab" aria-selected="true" aria-controls="tab-hooks" id="t-hooks">Agent hooks</button>
         <button role="tab" aria-selected="false" aria-controls="tab-mcp" id="t-mcp" tabindex="-1">MCP</button>
         <button role="tab" aria-selected="false" aria-controls="tab-remote" id="t-remote" tabindex="-1">Across machines</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-import" id="t-import" tabindex="-1">Your history</button>
         <button role="tab" aria-selected="false" aria-controls="tab-manual" id="t-manual" tabindex="-1">By hand</button>
       </div>
 
@@ -200,7 +201,7 @@ memport hooks install hermes        <span class="muted"># plugin + sets Hermes's
 <span class="muted"># any other agent with hooks: text on stdin, always exits 0</span>
 memport hook capture --source myagent:&lt;session&gt;   <span class="muted"># after each turn</span>
 memport hook recall                               <span class="muted"># before each reply</span></pre>
-        <p class="fine">Not every turn is worth keeping: replies that only say "no idea", small talk, pasted logs and dumps, and near-copies of what's already stored are left out, and notes you saved on purpose rank above captured chatter. Secrets (API keys, tokens, passwords) are scrubbed before anything is stored. <code>memport pause</code> stops capture; <code>memport forget</code> moves a memory to the trash, restorable for 7 days, with a log of who forgot what.</p>
+        <p class="fine">Not every turn is worth keeping: replies that only say "no idea", small talk, pasted logs and dumps, and near-copies of what's already stored are left out, and notes you saved on purpose rank above captured chatter. Recall stays quiet unless a memory clearly fits, and a short command like "merged" never drags in old chats. Secrets (API keys, tokens, passwords) are scrubbed before anything is stored. <code>memport pause</code> stops capture; <code>memport forget</code> moves a memory to the trash, restorable for 7 days, with a log of who forgot what.</p>
       </div>
 
       <div class="tab-panel" role="tabpanel" id="tab-mcp" aria-labelledby="t-mcp" hidden>
@@ -223,6 +224,17 @@ memport-mcp --remote https://memport.example.com --token-file ~/.config/memport/
 memport push --remote https://memport.example.com --token-file ~/.config/memport/token   <span class="muted"># bring the laptop's memory along</span>
 memport doctor   <span class="muted"># which store each agent uses, and anything stale</span></pre>
         <p class="fine">Hooks only need a capture token, which can save and recall but can't read or delete your memory if it leaks.</p>
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="tab-import" aria-labelledby="t-import" hidden>
+        <p><strong>Start with what you already have.</strong> Download your data from ChatGPT, Claude or Google and point <code>memport import</code> at it. It works out the format from what's inside, keeps the same turns the hooks would, scrubs secrets, and keeps each chat's real date. Running it again adds nothing.</p>
+<pre class="snippet">memport import --dry-run chatgpt-export.zip   <span class="muted"># see what it would keep first</span>
+memport import chatgpt-export.zip             <span class="muted"># chats, saved memories, custom instructions</span>
+memport import claude-export.zip              <span class="muted"># Claude.ai chats and its memory</span>
+memport import takeout.zip                    <span class="muted"># Gemini prompts and replies, by day</span>
+memport import ~/.claude/projects             <span class="muted"># Claude Code sessions from before the hooks</span>
+memport import my-memories.txt                <span class="muted"># any list, one memory per line</span></pre>
+        <p class="fine">Saved memories rank above chat turns. Turns the hooks already captured are skipped, so importing old Claude Code sessions doesn't make copies.</p>
       </div>
 
       <div class="tab-panel" role="tabpanel" id="tab-manual" aria-labelledby="t-manual" hidden>
