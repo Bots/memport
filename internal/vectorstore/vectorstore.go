@@ -35,7 +35,12 @@ type Hit struct {
 	// the whole store. Unrelated memories sit near the median whatever
 	// the embedding model, so Lift says "relevant" more reliably than
 	// Score, whose typical range differs from model to model.
-	Lift    float32
+	Lift float32
+	// Gap is how far Score stands above the GapRank-th best score for
+	// this query. Lift measures against the whole store; Gap against
+	// the crowd of near matches. Unrelated memories score about the
+	// same as that crowd, a real answer stands clear of it.
+	Gap     float32
 	Created time.Time
 }
 
@@ -459,12 +464,16 @@ func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, erro
 	}
 	sort.Float64s(scores)
 	// with few memories the median says nothing; Lift is then Score
-	median := float32(0)
+	median, crowd := float32(0), float32(0)
 	if len(scores) >= minForLift {
 		median = float32(scores[len(scores)/2])
 	}
+	if c, ok := crowdScore(hits); ok {
+		crowd = c
+	}
 	for i := range hits {
 		hits[i].Lift = hits[i].Score - median
+		hits[i].Gap = hits[i].Score - crowd
 	}
 	order := make([]int, len(hits))
 	for i := range order {
@@ -1014,17 +1023,55 @@ func Captured(source string) bool {
 // minForLift: below this many memories, Lift is just Score.
 const minForLift = 20
 
+// crowdScore is the GapRank-th best score counting each turn once: a
+// long turn stored in pieces would otherwise fill the crowd with copies
+// of its own topic and hide itself. ok is false in a store too small
+// for a crowd.
+func crowdScore(hits []Hit) (float32, bool) {
+	type turn struct {
+		source  string
+		created int64
+	}
+	best := map[turn]float32{}
+	for _, h := range hits {
+		k := turn{h.Source, h.Created.UnixMilli()}
+		if s, ok := best[k]; !ok || h.Score > s {
+			best[k] = h.Score
+		}
+	}
+	if len(best) < minForGap {
+		return 0, false
+	}
+	scores := make([]float64, 0, len(best))
+	for _, s := range best {
+		scores = append(scores, float64(s))
+	}
+	sort.Float64s(scores)
+	return float32(scores[len(scores)-GapRank]), true
+}
+
+// GapRank is the rank whose score Gap is measured from, and minForGap
+// the number of turns below which Gap is just Score (the crowd is then
+// most of the store).
+const (
+	GapRank   = 20
+	minForGap = 4 * GapRank
+)
+
 // Relevant says whether h is worth putting in front of an agent
 // unasked: it clears minScore, stands at least MinLift above the
-// store's typical match for this query, and is within NearTop of the
-// best hit. Tuned on internal/memory's recall eval (TestRecallEval):
-// with Ollama it cut unrelated memories injected per prompt from about
-// 3 to 0.3 while still injecting the right one 98% of the time.
+// store's typical match for this query and MinGap above its crowd of
+// near matches, and is within NearTop of the best hit. Tuned on
+// internal/memory's recall eval (TestRecallEval). With Ollama, MinGap
+// and the tighter NearTop cut memories injected on questions memory
+// can't answer from 0.46 to 0.12 per question, and unrelated ones on
+// questions it can from 0.26 to 0.06, for one right answer in 54.
 func (h Hit) Relevant(top, minScore float32) bool {
-	return h.Score >= minScore && h.Lift >= MinLift && h.Score >= top-NearTop
+	return h.Score >= minScore && h.Lift >= MinLift && h.Gap >= MinGap && h.Score >= top-NearTop
 }
 
 const (
 	MinLift = 0.15
-	NearTop = 0.05
+	MinGap  = 0.08
+	NearTop = 0.03
 )

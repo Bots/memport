@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -84,5 +85,50 @@ func TestWikiNeedsAStrongLineToBePushed(t *testing.T) {
 	res, _ := m.Recall("ok lets test it", 5)
 	if !strings.Contains(res.AsText(), "user-ok-lets-test-it") {
 		t.Errorf("explicit recall should still find the query page:\n%s", res.AsText())
+	}
+}
+
+// A short command matched old turns that answered the same command in
+// another context; notes that share its words must still come back. The
+// turns go in with Remember: capture now skips "merged" as small talk,
+// but older captures and imported history have them.
+func TestCommandSkipsEchoedTurns(t *testing.T) {
+	m := newMem(t)
+	for i, a := range []string{
+		"Your local master now has the notes merge from PR #18. I deleted the local notes branch.",
+		"Your local master is up to date with PR #21. I also deleted the two merged branches.",
+		"I merged PR #31 and deployed it; the server reports the new build.",
+	} {
+		if _, err := m.Remember(Turn("merged", a), fmt.Sprintf("hook:claude-code:s%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.Remember("INC-4471: the outage on 3 November was caused by an expired TLS certificate.", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"merged", "Sounds good, merge it", "Push and open PR"} {
+		if out, _ := RecallContext(m, p, 5, DefaultMinScore); strings.Contains(out, "PR #") {
+			t.Errorf("%q recalled old answers to a command:\n%s", p, out)
+		}
+	}
+	if out, _ := RecallContext(m, "INC-4471", 5, DefaultMinScore); !strings.Contains(out, "expired TLS") {
+		t.Errorf("one-word lookup lost its note:\n%s", out)
+	}
+	// a real question still finds a turn, even one that answered "merged"
+	if out, _ := RecallContext(m, "which PR got the notes merge into master?", 5, DefaultMinScore); !strings.Contains(out, "PR #18") {
+		t.Errorf("question lost the turn:\n%s", out)
+	}
+}
+
+func TestIsCommand(t *testing.T) {
+	for _, p := range []string{"merged", "Push and open PR", "Delete it", "Sounds good, commit", "Commit and push", "Merge and deploy"} {
+		if !isCommand(p) {
+			t.Errorf("%q: want command", p)
+		}
+	}
+	for _, p := range []string{"staging dashboard port", "tantivy", "INC-4471", "merged?", "deploy the api to staging tonight please"} {
+		if isCommand(p) {
+			t.Errorf("%q: not a command", p)
+		}
 	}
 }
