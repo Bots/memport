@@ -59,8 +59,8 @@ func TestChatGPTFollowsTheShownBranchAndKeepsItsMemory(t *testing.T) {
 
 	notes := noteTexts(e)
 	want := map[string]string{
-		"User runs Postgres 16 on a Proxmox homelab.":                                          "import:chatgpt-memory",
-		"Prefers Go over Python for small tools.":                                              "import:chatgpt-memory",
+		"User runs Postgres 16 on a Proxmox homelab.": "import:chatgpt-memory",
+		"Prefers Go over Python for small tools.":     "import:chatgpt-memory",
 		"About me (my ChatGPT custom instructions): I run a small homelab on Proxmox.\n\nHow I want answers (my ChatGPT custom instructions): Be blunt, skip the pleasantries.": "import:chatgpt-instructions",
 	}
 	for text, src := range want {

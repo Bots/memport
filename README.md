@@ -275,10 +275,13 @@ Settings, all optional:
 With the fallback, by keywords (BM25: rare words count, common ones
 don't, "deploys" matches "deploy"). The automatic recall hook only
 injects a memory that stands out from the store's typical match for
-that prompt, so an unrelated prompt gets nothing instead of the five
-nearest memories. When two chat turns answer the same question, the
-newer goes first unless the older matches clearly better.
-`internal/memory/testdata/recall_eval.json` holds 62 questions over
+that prompt and clears its 20 nearest rivals, so an unrelated prompt
+gets nothing instead of the five nearest memories. A short command
+("merged", "push and open PR") only gets saved notes, never old chat
+turns that answered the same command about something else. When two
+chat turns answer the same question, the newer goes first unless the
+older matches clearly better.
+`internal/memory/testdata/recall_eval.json` holds 78 questions over
 350 memories, including updated answers and facts buried in long
 turns; measure a ranking change with
 `MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v`.

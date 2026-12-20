@@ -234,10 +234,18 @@ func RecallContextIn(mem *memory.PortableMemory, query string, topK int, minScor
 	if err != nil {
 		return "", err
 	}
+	command := isCommand(query)
 	hits := res.VectorHits[:0:0]
 	for _, h := range res.VectorHits {
 		// the session's own turns, and facts distilled from them
 		if skipSource != "" && (strings.HasPrefix(h.Source, skipSource) || strings.HasPrefix(h.Source, vectorstore.FactPrefix+skipSource)) {
+			continue
+		}
+		// a command's words match old turns that answered the same
+		// command about another branch on another day ("merged" found
+		// "your local master now has PR #18"); saved notes and facts
+		// that share its words still count
+		if command && vectorstore.Captured(h.Source) {
 			continue
 		}
 		if len(hits) < topK {
@@ -288,6 +296,43 @@ func fromWord(s string) string {
 		return s[i+1:]
 	}
 	return s
+}
+
+// isCommand reports whether prompt is a short instruction about the
+// work in front of the agent ("Push and open PR", "merged", "Delete
+// it", "Sounds good, commit"): no question, and only acknowledgement and
+// workflow words. What it means depends on the conversation it's in,
+// not on anything stored.
+func isCommand(prompt string) bool {
+	if strings.Contains(prompt, "?") {
+		return false
+	}
+	words := strings.FieldsFunc(strings.ToLower(prompt), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\''
+	})
+	if len(words) == 0 || len(words) > maxCommandWords {
+		return false
+	}
+	for _, w := range words {
+		if w = strings.Trim(w, "'"); !ackWords[w] && !commandWords[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// maxCommandWords: a command is at most this many words.
+const maxCommandWords = 6
+
+// commandWords are the words of instructions about the work at hand.
+var commandWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`merge merged push pushed pull pr prs open opened commit committed delete deleted
+		remove removed branch rebase deploy deployed ship shipped release tag close closed approve approved
+		revert reverted run rerun test tests build rebuild install restart it them one both everything`) {
+		commandWords[w] = true
+	}
 }
 
 // skipExtra is how many more hits are fetched when some will be left

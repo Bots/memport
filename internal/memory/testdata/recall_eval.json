@@ -461,6 +461,70 @@
     {
       "q": "what is loki log retention",
       "want": "monitoring"
+    },
+    {
+      "q": "what's our SLA for support tickets",
+      "want": ""
+    },
+    {
+      "q": "how do we handle GDPR data deletion requests",
+      "want": ""
+    },
+    {
+      "q": "who is the product manager for the android app",
+      "want": ""
+    },
+    {
+      "q": "when does the zendesk contract renew",
+      "want": ""
+    },
+    {
+      "q": "how do I rotate the database password",
+      "want": ""
+    },
+    {
+      "q": "which CDN serves our static assets",
+      "want": ""
+    },
+    {
+      "q": "what time is the daily standup",
+      "want": ""
+    },
+    {
+      "q": "what's the budget for the team offsite",
+      "want": ""
+    },
+    {
+      "q": "how do I get read access to the production database",
+      "want": ""
+    },
+    {
+      "q": "what's my favourite programming language",
+      "want": ""
+    },
+    {
+      "q": "which payment gateway do we use",
+      "want": ""
+    },
+    {
+      "q": "how many users signed up last month",
+      "want": ""
+    },
+    {
+      "q": "what does error E2001 mean",
+      "want": ""
+    },
+    {
+      "q": "where do the search service logs go",
+      "want": ""
+    },
+    {
+      "q": "do we use terraform",
+      "want": ""
+    },
+    {
+      "q": "what's the parental leave policy",
+      "want": ""
     }
   ]
 }
