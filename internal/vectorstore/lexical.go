@@ -116,3 +116,54 @@ func bm25(query string, docs []string) (scores, coverage []float64) {
 	}
 	return scores, coverage
 }
+
+// coverage is bm25's second result alone, for searches ranked by
+// embeddings. Splitting every memory into words took longer than the
+// rest of the search, so only memories that contain a query word's
+// letters somewhere are split; the others can't cover anything.
+func coverage(query string, docs []string) []float64 {
+	out := make([]float64, len(docs))
+	uq := map[string]bool{}
+	for _, t := range keywords(query) {
+		uq[t] = true
+	}
+	if len(uq) == 0 {
+		return out
+	}
+	df := map[string]int{}
+	has := make([][]string, len(docs))
+	for i, d := range docs {
+		low := strings.ToLower(d)
+		maybe := false
+		for t := range uq {
+			// stem turns "queries" into "query", which it doesn't contain
+			if strings.Contains(low, strings.TrimSuffix(t, "y")) {
+				maybe = true
+				break
+			}
+		}
+		if !maybe {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, t := range keywords(d) {
+			if uq[t] && !seen[t] {
+				seen[t] = true
+				df[t]++
+				has[i] = append(has[i], t)
+			}
+		}
+	}
+	n := float64(len(docs))
+	idf := func(t string) float64 { return math.Log(1 + (n-float64(df[t])+0.5)/(float64(df[t])+0.5)) }
+	total := 0.0
+	for t := range uq {
+		total += idf(t)
+	}
+	for i, ts := range has {
+		for _, t := range ts {
+			out[i] += idf(t) / total
+		}
+	}
+	return out
+}

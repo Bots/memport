@@ -40,7 +40,10 @@ type Hit struct {
 	// this query. Lift measures against the whole store; Gap against
 	// the crowd of near matches. Unrelated memories score about the
 	// same as that crowd, a real answer stands clear of it.
-	Gap     float32
+	Gap float32
+	// Cover is the share of the question's keyword weight this memory
+	// contains, 0 to 1, rare words weighing more (see bm25).
+	Cover   float32
 	Created time.Time
 }
 
@@ -442,9 +445,12 @@ func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, erro
 		for i := range hits {
 			key[i] = lex[i] + 1e-3*float64(hits[i].Score)
 			hits[i].Score = float32(cover[i])
+			hits[i].Cover = float32(cover[i])
 		}
 	} else {
+		cover := coverage(query, texts)
 		for i := range hits {
+			hits[i].Cover = float32(cover[i])
 			key[i] = float64(hits[i].Score)
 		}
 	}
@@ -1061,17 +1067,23 @@ const (
 // Relevant says whether h is worth putting in front of an agent
 // unasked: it clears minScore, stands at least MinLift above the
 // store's typical match for this query and MinGap above its crowd of
-// near matches, and is within NearTop of the best hit. Tuned on
-// internal/memory's recall eval (TestRecallEval). With Ollama, MinGap
-// and the tighter NearTop cut memories injected on questions memory
-// can't answer from 0.46 to 0.12 per question, and unrelated ones on
-// questions it can from 0.26 to 0.06, for one right answer in 54.
+// near matches, and is within NearTop of the best hit. A memory sharing
+// few of the question's words (Cover below MinCover) must stand
+// ClearGap above the crowd instead: that is where "same topic, doesn't
+// answer it" mostly sits. Tuned on internal/memory's recall_eval and
+// recall_heldout questions together; recall_final is only for checking.
+// Stricter values keep cutting junk but lose right answers with it.
 func (h Hit) Relevant(top, minScore float32) bool {
-	return h.Score >= minScore && h.Lift >= MinLift && h.Gap >= MinGap && h.Score >= top-NearTop
+	if h.Score < minScore || h.Lift < MinLift || h.Score < top-NearTop {
+		return false
+	}
+	return h.Gap >= ClearGap || h.Gap >= MinGap && h.Cover >= MinCover
 }
 
 const (
-	MinLift = 0.15
-	MinGap  = 0.08
-	NearTop = 0.03
+	MinLift  = 0.15
+	MinGap   = 0.07
+	ClearGap = 0.15
+	MinCover = 0.25
+	NearTop  = 0.02
 )

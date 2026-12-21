@@ -275,16 +275,18 @@ Settings, all optional:
 With the fallback, by keywords (BM25: rare words count, common ones
 don't, "deploys" matches "deploy"). The automatic recall hook only
 injects a memory that stands out from the store's typical match for
-that prompt and clears its 20 nearest rivals, so an unrelated prompt
-gets nothing instead of the five nearest memories. A short command
+that prompt and clears its 20 nearest rivals, by more when it shares
+few words with the prompt, so an unrelated prompt gets nothing instead
+of the five nearest memories. A short command
 ("merged", "push and open PR") only gets saved notes, never old chat
 turns that answered the same command about something else. When two
 chat turns answer the same question, the newer goes first unless the
 older matches clearly better.
-`internal/memory/testdata/recall_eval.json` holds 78 questions over
-350 memories, including updated answers and facts buried in long
-turns; measure a ranking change with
+The recall exam in `internal/memory/testdata` has 198 questions in
+three sets, including updated answers and facts buried in long turns;
+measure a ranking change with
 `MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v`.
+`recall_final` is for checking only: don't tune on it.
 
 `memport stats` names the embedder in use, and when it fell back it
 says why (Ollama not running, model not pulled). If Ollama is down for

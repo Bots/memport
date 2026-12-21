@@ -274,22 +274,22 @@ memport stats
     <p class="section-lede">Three kinds of tests: a fixed recall exam that runs with the test suite, real sessions replayed against a live server, and the token count those sessions actually paid. Numbers are from December 2026.</p>
     <div class="results-wrap">
       <table class="results">
-        <caption class="mono">recall exam / 78 questions over 350 memories (50 real, 300 everyday filler turns)</caption>
+        <caption class="mono">recall exam / 198 questions in three sets, each hidden among 300 everyday filler turns</caption>
         <thead><tr><th scope="col"></th><th scope="col">Ollama</th><th scope="col">word match</th></tr></thead>
         <tbody>
-          <tr><th scope="row">right memory ranked first</th><td><b>94%</b></td><td>85%</td></tr>
-          <tr><th scope="row">right memory in the top 5</th><td><b>98%</b></td><td>94%</td></tr>
+          <tr><th scope="row">right memory ranked first</th><td><b>97%</b></td><td>86%</td></tr>
+          <tr><th scope="row">right memory in the top 5</th><td><b>99%</b></td><td>96%</td></tr>
           <tr><th scope="row">hook hands the agent the answer</th><td><b>93%</b></td><td>87%</td></tr>
-          <tr><th scope="row">filler lines added per question</th><td>0.06</td><td>0.06</td></tr>
-          <tr><th scope="row">lines added when there is no answer (24 questions)</th><td><b>0.12</b></td><td>0.50</td></tr>
+          <tr><th scope="row">filler lines added per question</th><td>0.03</td><td>0.03</td></tr>
+          <tr><th scope="row">lines added when there is no answer (84 questions)</th><td><b>0.40</b></td><td>0.77</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="fine">The exam includes the hard cases: an answer that changed later (the newer one has to win), a fact buried in a long reply, and questions nothing in memory can answer. Ollama finds more, and it stays quiet more: a memory has to stand clear of its 20 nearest rivals, not just score well, before it goes in unasked. Word match can't tell "when does the Zendesk contract renew" from a note about Zendesk tickets. The suite fails if the word-match numbers ever drop below their floor, so ranking only moves up. Still missed: a single fact in the middle of a long answer.</p>
+    <p class="fine">The exam includes the hard cases: an answer that changed later (the newer one has to win), a fact buried in a long reply, and questions nothing in memory can answer. Ollama finds more, and it stays quiet more: a memory has to stand clear of its 20 nearest rivals, not just score well, before it goes in unasked. Off-topic questions almost always get nothing (one in 24 didn't). What's left is near misses: ask what colour the kitchen is and you may get the note about the hallway paint. One of the three sets is never used for tuning, so these aren't just numbers we practised for. The suite fails if the word-match numbers ever drop below their floor, so ranking only moves up. Still missed: a single fact in the middle of a long answer.</p>
     <div class="tier-grid">
       <article class="tier">
         <div class="tier-head"><span class="mono tier-num">A</span><h3>What it costs</h3></div>
-        <p>266 real prompts from three Claude Code sessions, run through the recall hook against a copy of a real 892-memory store:</p>
+        <p>266 real prompts from three Claude Code sessions, run through the recall hook against a copy of a real 892-memory store, before the latest rule made it quieter:</p>
 <pre class="snippet">avg per prompt     <span class="y">~120</span> tokens
 when it adds any   ~160 tokens
 most ever          ~555 tokens
@@ -314,7 +314,7 @@ short commands: noisier</pre>
         <p>Better answers to real questions, but short commands can pull in unrelated facts, so it's off until you run it.</p>
       </article>
     </div>
-    <p class="fine">180 Go tests across capture, recall, scrubbing, accounts and the web API. Run the exam yourself: <code>MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v</code>.</p>
+    <p class="fine">162 Go tests across capture, recall, scrubbing, accounts and the web API. Run the exam yourself: <code>MEMPORT_EVAL=1 go test ./internal/memory -run TestRecallEval -v</code>.</p>
   </div>
 </section>
 <section id="install" class="section">

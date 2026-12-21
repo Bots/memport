@@ -22,8 +22,14 @@ import (
 //
 // MEMPORT_EVAL_DEBUG=1 also lists what came back for each miss, and
 // MEMPORT_EVAL_DUMP=PREFIX writes every query's top five (score, Lift,
-// label) and its score spread to PREFIX.<embedder>.tsv, for tuning
+// label) and its score spread to PREFIX.<set>.<embedder>.tsv, for tuning
 // vectorstore.Relevant.
+//
+// There are three sets of questions. recall_eval and recall_heldout were
+// used to choose vectorstore.Relevant's limits. recall_final was not:
+// don't tune on it, or no number says how recall does on new questions.
+// (Tuned on recall_eval alone, the hook added 0.12 memories to a
+// question without an answer there, and 0.81 on recall_heldout.)
 //
 // It reports hit@1 (right memory first), hit@5 and MRR for the hash
 // fallback, and for Ollama when it's running. Without MEMPORT_EVAL only
@@ -55,9 +61,9 @@ func injected(h vectorstore.Hit, top float32) bool { return h.Relevant(top, hook
 // be an import cycle): the automatic recall hook drops hits below it.
 const hookMinScore = 0.25
 
-func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
+func runEval(t *testing.T, file string, emb embeddings.Embedder, verbose bool) evalScore {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "recall_eval.json"))
+	raw, err := os.ReadFile(filepath.Join("testdata", file+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +130,7 @@ func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
 	var misses []string
 	var dump *os.File
 	if d := os.Getenv("MEMPORT_EVAL_DUMP"); d != "" {
-		if dump, err = os.Create(d + "." + strings.ReplaceAll(emb.Name(), ":", "_") + ".tsv"); err != nil {
+		if dump, err = os.Create(d + "." + file + "." + strings.ReplaceAll(emb.Name(), ":", "_") + ".tsv"); err != nil {
 			t.Fatal(err)
 		}
 		defer dump.Close()
@@ -211,8 +217,8 @@ func runEval(t *testing.T, emb embeddings.Embedder, verbose bool) evalScore {
 	}
 	n := float64(answerable)
 	s = evalScore{s.hit1 / n, s.hit5 / n, s.mrr / n, s.hook / n, s.junk / n, s.falseInj / float64(unanswerable)}
-	t.Logf("%-24s hit@1 %.2f  hit@5 %.2f  MRR %.3f | hook: finds %.2f  filler/q %.2f  on no-answer/q %.2f  (%d+%d queries)",
-		emb.Name(), s.hit1, s.hit5, s.mrr, s.hook, s.junk, s.falseInj, answerable, unanswerable)
+	t.Logf("%-14s %-24s hit@1 %.2f  hit@5 %.2f  MRR %.3f | hook: finds %.2f  filler/q %.2f  on no-answer/q %.2f  (%d+%d queries)",
+		file, emb.Name(), s.hit1, s.hit5, s.mrr, s.hook, s.junk, s.falseInj, answerable, unanswerable)
 	if verbose {
 		t.Log("not first:\n" + strings.Join(misses, "\n"))
 	}
@@ -254,7 +260,7 @@ func noiseTurns(n int) []string {
 
 func TestRecallEval(t *testing.T) {
 	verbose := os.Getenv("MEMPORT_EVAL") != ""
-	s := runEval(t, embeddings.NewHashEmbedder(), verbose)
+	s := runEval(t, "recall_eval", embeddings.NewHashEmbedder(), verbose)
 	// floors for the fallback (deterministic, so CI can hold them):
 	// raise them when ranking gets better, never lower them to pass.
 	// falseInj was 0.25 on 8 off-topic questions; 16 near-domain ones
@@ -266,9 +272,16 @@ func TestRecallEval(t *testing.T) {
 	if !verbose {
 		return
 	}
-	if e, err := embeddings.NewOllamaEmbedder(embeddings.OllamaURLFromEnv(), embeddings.DefaultOllamaModel); err == nil {
-		runEval(t, e, true)
-	} else {
+	sets := []string{"recall_heldout", "recall_final"}
+	for _, f := range sets {
+		runEval(t, f, embeddings.NewHashEmbedder(), true)
+	}
+	e, err := embeddings.NewOllamaEmbedder(embeddings.OllamaURLFromEnv(), embeddings.DefaultOllamaModel)
+	if err != nil {
 		t.Logf("ollama not available: %v", err)
+		return
+	}
+	for _, f := range append([]string{"recall_eval"}, sets...) {
+		runEval(t, f, e, true)
 	}
 }
