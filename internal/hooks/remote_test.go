@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -43,7 +44,7 @@ func TestLoadRemoteRules(t *testing.T) {
 	}
 	open := writeToken(t, "mp_x")
 	os.Chmod(open, 0o644)
-	if !TokenFileTooOpen(open) || TokenFileTooOpen(good) {
+	if TokenFileTooOpen(open) != (runtime.GOOS != "windows") || TokenFileTooOpen(good) {
 		t.Error("TokenFileTooOpen")
 	}
 }

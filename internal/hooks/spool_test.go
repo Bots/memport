@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeServer struct {
@@ -112,7 +114,7 @@ func TestQueueSkipsRefusalsAndUnreachableServerQueues(t *testing.T) {
 		t.Fatalf("secret on disk: %s", data)
 	}
 	fi, _ := os.Stat(filepath.Join(r2.spool, names[0]))
-	if fi.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", fi.Mode().Perm())
 	}
 }
@@ -141,5 +143,44 @@ func TestTwoFlushersNeverSendTheSameEntry(t *testing.T) {
 	}
 	if len(f.got) != 15 || len(seen) != 15 {
 		t.Fatalf("sent %d, distinct %d", len(f.got), len(seen))
+	}
+}
+
+// A process that died mid-send leaves its claim behind. A fresh claim is
+// respected, an old one is taken back, and so is one left by v0.1.6 or
+// earlier, which renamed the entry to .sending.
+func TestDeadClaimsAreTakenBack(t *testing.T) {
+	f := &fakeServer{down: true}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	r := newRemote(t, srv.URL)
+	r.Capture(turn("a"), "hook:t")
+	r.Capture(turn("b"), "hook:t")
+	f.mu.Lock()
+	f.down = false
+	f.mu.Unlock()
+	names := r.queued()
+	if len(names) != 2 {
+		t.Fatalf("queued %v", names)
+	}
+	lock := filepath.Join(r.spool, names[0]+".lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sending := filepath.Join(r.spool, names[1]+".sending")
+	if err := os.Rename(filepath.Join(r.spool, names[1]), sending); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.Flush(); n != 0 {
+		t.Fatalf("sent %d entries another process had claimed", n)
+	}
+	old := time.Now().Add(-2 * claimStale)
+	os.Chtimes(lock, old, old)
+	os.Chtimes(sending, old, old)
+	if n := r.Flush(); n != 2 {
+		t.Fatalf("sent %d after the claims went stale, want 2", n)
+	}
+	if ents, _ := os.ReadDir(r.spool); len(ents) != 0 {
+		t.Fatalf("left behind: %v", ents)
 	}
 }
