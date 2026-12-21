@@ -1,0 +1,328 @@
+{
+  "memories": [
+    {
+      "key": "oven",
+      "text": "The big deck oven runs 15 degrees hot; set it to 235 for a true 250."
+    },
+    {
+      "key": "flour",
+      "text": "Bread flour comes from Marriage's, delivered Mondays before 7."
+    },
+    {
+      "key": "rent",
+      "text": "The café lease runs to September 2031 with a break clause in 2028."
+    },
+    {
+      "key": "till",
+      "text": "The till is Square; refunds over 50 pounds need a manager PIN."
+    },
+    {
+      "key": "nuts",
+      "text": "The pistachio croissant is the only item with nuts and has its own tongs."
+    },
+    {
+      "key": "hours",
+      "text": "We open at 7:30 on weekdays and 8:30 at weekends, and close at 4."
+    },
+    {
+      "key": "dan",
+      "text": "Dan is the head baker; he starts at 3 am and is off Sundays and Mondays."
+    },
+    {
+      "key": "milk",
+      "text": "Oat milk outsells dairy since spring, so the order is 40 litres of oat and 25 of dairy."
+    },
+    {
+      "key": "machine",
+      "text": "The espresso machine is a La Marzocco Linea; backflush it with cleaner every night."
+    },
+    {
+      "key": "insta",
+      "text": "Instagram posts go out at 6:45 because that's when people decide on breakfast."
+    },
+    {
+      "key": "etl",
+      "text": "The churn model retrains every Sunday night from the Snowflake table dim_customers."
+    },
+    {
+      "key": "gpu",
+      "text": "Training jobs go to the two A100 boxes in Utrecht; never use spot instances for them."
+    },
+    {
+      "key": "metric",
+      "text": "We judge the churn model by recall at 10 percent, not accuracy, because churners are rare."
+    },
+    {
+      "key": "dvc",
+      "text": "Datasets are versioned with DVC and stored in the ml-datasets bucket."
+    },
+    {
+      "key": "lena",
+      "text": "Lena leads the data team; Omar looks after the feature store."
+    },
+    {
+      "key": "airflow",
+      "text": "User: why did the nightly dag fail?\n\nAssistant: The nightly DAG failed because the Airflow worker ran out of disk; I moved the temp files to /scratch and set a 7 day cleanup.",
+      "days_ago": 9,
+      "source": "hook:claude-code:final-airflow"
+    },
+    {
+      "key": "latency",
+      "text": "User: make the prediction endpoint faster\n\nAssistant: Batching requests to the model server cut p95 from 310 ms to 90 ms; the batch window is 15 ms.",
+      "days_ago": 14,
+      "source": "hook:claude-code:final-latency"
+    },
+    {
+      "key": "pandas",
+      "text": "User: should we move off pandas?\n\nAssistant: We switched the feature pipeline from pandas to Polars; the daily job went from 50 minutes to 6.",
+      "days_ago": 20,
+      "source": "hook:claude-code:final-pandas"
+    },
+    {
+      "key": "drift",
+      "text": "User: set up drift alerts\n\nAssistant: Drift is checked daily with the population stability index; anything over 0.2 posts to the ml-alerts channel.",
+      "days_ago": 7,
+      "source": "hook:claude-code:final-drift"
+    },
+    {
+      "key": "label",
+      "text": "User: how should we store labels\n\nAssistant: Labels live in a Label Studio instance and are exported as JSONL every Friday.",
+      "days_ago": 30,
+      "source": "hook:claude-code:final-label"
+    },
+    {
+      "key": "notebook",
+      "text": "User: clean up the repo\n\nAssistant: I moved the notebooks into notebooks/archive and added nbstripout so outputs aren't committed.",
+      "days_ago": 16,
+      "source": "hook:claude-code:final-notebook"
+    },
+    {
+      "key": "python",
+      "text": "User: which python should I use here\n\nAssistant: The repo is pinned to Python 3.12 because the CUDA wheels don't support 3.13 yet.",
+      "days_ago": 11,
+      "source": "hook:claude-code:final-python"
+    },
+    {
+      "key": "bug77",
+      "text": "User: look into bug 77\n\nAssistant: Bug 77 was a timezone mixup: signup dates were local time while events were UTC. Everything is UTC now.",
+      "days_ago": 18,
+      "source": "hook:claude-code:final-bug77"
+    },
+    {
+      "key": "secrets",
+      "text": "User: where do the credentials go\n\nAssistant: Service credentials are read from Vault under kv/ml; nothing goes in the .env file any more.",
+      "days_ago": 22,
+      "source": "hook:claude-code:final-secrets"
+    }
+  ],
+  "queries": [
+    {
+      "q": "what temperature do I set the deck oven to",
+      "want": "oven"
+    },
+    {
+      "q": "when does the flour arrive",
+      "want": "flour"
+    },
+    {
+      "q": "when can we get out of the lease",
+      "want": "rent"
+    },
+    {
+      "q": "who can approve a large refund",
+      "want": "till"
+    },
+    {
+      "q": "which pastry has nuts in it",
+      "want": "nuts"
+    },
+    {
+      "q": "what time do we open on Saturday",
+      "want": "hours"
+    },
+    {
+      "q": "when does Dan have days off",
+      "want": "dan"
+    },
+    {
+      "q": "how much oat milk do we order",
+      "want": "milk"
+    },
+    {
+      "q": "how often do I clean the espresso machine",
+      "want": "machine"
+    },
+    {
+      "q": "when should I post on Instagram",
+      "want": "insta"
+    },
+    {
+      "q": "when does the churn model retrain",
+      "want": "etl"
+    },
+    {
+      "q": "can I use spot instances for training",
+      "want": "gpu"
+    },
+    {
+      "q": "why don't we use accuracy for churn",
+      "want": "metric"
+    },
+    {
+      "q": "how do we version datasets",
+      "want": "dvc"
+    },
+    {
+      "q": "who runs the feature store",
+      "want": "lena"
+    },
+    {
+      "q": "why did the airflow dag fail",
+      "want": "airflow"
+    },
+    {
+      "q": "what is the batch window on the model server",
+      "want": "latency"
+    },
+    {
+      "q": "why did we switch to polars",
+      "want": "pandas"
+    },
+    {
+      "q": "what threshold triggers a drift alert",
+      "want": "drift"
+    },
+    {
+      "q": "how often are labels exported",
+      "want": "label"
+    },
+    {
+      "q": "how do we keep notebook outputs out of git",
+      "want": "notebook"
+    },
+    {
+      "q": "why are we stuck on python 3.12",
+      "want": "python"
+    },
+    {
+      "q": "what was bug 77",
+      "want": "bug77"
+    },
+    {
+      "q": "where are service credentials kept",
+      "want": "secrets"
+    },
+    {
+      "q": "how much is the café rent",
+      "want": ""
+    },
+    {
+      "q": "who supplies the coffee beans",
+      "want": ""
+    },
+    {
+      "q": "what is Dan's phone number",
+      "want": ""
+    },
+    {
+      "q": "how many seats does the café have",
+      "want": ""
+    },
+    {
+      "q": "what did we take last Saturday",
+      "want": ""
+    },
+    {
+      "q": "when is the food hygiene inspection",
+      "want": ""
+    },
+    {
+      "q": "is the sourdough vegan",
+      "want": ""
+    },
+    {
+      "q": "who fixes the espresso machine when it breaks",
+      "want": ""
+    },
+    {
+      "q": "what is the wifi password for customers",
+      "want": ""
+    },
+    {
+      "q": "how many followers do we have on Instagram",
+      "want": ""
+    },
+    {
+      "q": "what is the churn rate this quarter",
+      "want": ""
+    },
+    {
+      "q": "how much do the A100 boxes cost per month",
+      "want": ""
+    },
+    {
+      "q": "which feature matters most in the churn model",
+      "want": ""
+    },
+    {
+      "q": "who owns the Snowflake account",
+      "want": ""
+    },
+    {
+      "q": "when does Lena go on leave",
+      "want": ""
+    },
+    {
+      "q": "do we have a model card for the churn model",
+      "want": ""
+    },
+    {
+      "q": "what was bug 78",
+      "want": ""
+    },
+    {
+      "q": "which cloud region is the ml-datasets bucket in",
+      "want": ""
+    },
+    {
+      "q": "how many labellers do we have",
+      "want": ""
+    },
+    {
+      "q": "when is the next data team offsite",
+      "want": ""
+    },
+    {
+      "q": "what is the speed of light",
+      "want": ""
+    },
+    {
+      "q": "translate good morning into Japanese",
+      "want": ""
+    },
+    {
+      "q": "how do I tie a bowline",
+      "want": ""
+    },
+    {
+      "q": "write a limerick about a goat",
+      "want": ""
+    },
+    {
+      "q": "who wrote Middlemarch",
+      "want": ""
+    },
+    {
+      "q": "what is a monad",
+      "want": ""
+    },
+    {
+      "q": "how many ounces in a pound",
+      "want": ""
+    },
+    {
+      "q": "best way to remove a splinter",
+      "want": ""
+    }
+  ]
+}

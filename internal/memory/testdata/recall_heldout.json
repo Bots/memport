@@ -1,0 +1,422 @@
+{
+  "memories": [
+    {
+      "key": "tv",
+      "text": "The living room TV is a 55 inch LG C3; HDMI 2 is the one that does 120 Hz."
+    },
+    {
+      "key": "boiler",
+      "text": "The boiler was serviced in September by Kestrel Heating; the pressure should sit between 1 and 1.5 bar."
+    },
+    {
+      "key": "paint",
+      "text": "The hallway is painted in Farrow & Ball Skimming Stone, eggshell finish."
+    },
+    {
+      "key": "vet",
+      "text": "Biscuit's vet is Oakfield Animal Clinic; her booster is due every March."
+    },
+    {
+      "key": "dogfood",
+      "text": "Biscuit can't have chicken; she gets the salmon kibble, 180 grams twice a day."
+    },
+    {
+      "key": "car",
+      "text": "The car is a 2019 Skoda Octavia estate; it takes 5W-30 oil and the tyres are 205/55 R16."
+    },
+    {
+      "key": "mot",
+      "text": "The garage on Mill Lane does our MOT and gives a discount if you book the service with it."
+    },
+    {
+      "key": "marathon",
+      "text": "I'm training for the Valencia marathon, aiming for under 3:45."
+    },
+    {
+      "key": "knee",
+      "text": "My left knee flares up over 60 km a week, so long runs go on the treadmill or grass."
+    },
+    {
+      "key": "coffee",
+      "text": "I brew with a V60: 15 grams of coffee to 250 grams of water at 94 degrees."
+    },
+    {
+      "key": "sourdough",
+      "text": "The sourdough starter is fed Fridays with rye flour, and lives in the fridge the rest of the week."
+    },
+    {
+      "key": "anna",
+      "text": "Anna is vegetarian and doesn't drink; Joel eats anything except olives."
+    },
+    {
+      "key": "game-engine",
+      "text": "The platformer is built in Godot 4, not Unity, because of the licence change."
+    },
+    {
+      "key": "game-res",
+      "text": "The game renders at 480 by 270 and scales up in whole steps so the pixels stay sharp."
+    },
+    {
+      "key": "save",
+      "text": "Save files are JSON in the user data folder with a version number; old versions are migrated on load."
+    },
+    {
+      "key": "jump",
+      "text": "Jump feel: 6 frames of coyote time and an 8 frame input buffer."
+    },
+    {
+      "key": "music",
+      "text": "The soundtrack is by Priya; she gets 10 percent of revenue instead of a fee."
+    },
+    {
+      "key": "steam",
+      "text": "The Steam page went up on 4 May; the demo is planned for the autumn Next Fest."
+    },
+    {
+      "key": "price",
+      "text": "The game will cost 14.99 dollars with a 10 percent launch discount."
+    },
+    {
+      "key": "gamepad",
+      "text": "Rumble is off by default because it drained the Steam Deck battery."
+    },
+    {
+      "key": "nas",
+      "text": "The NAS is a Synology DS923+ with four 8 TB drives in SHR."
+    },
+    {
+      "key": "photos",
+      "text": "Family photos sync to Immich on the NAS and are copied to Backblaze every night."
+    },
+    {
+      "key": "router",
+      "text": "The router runs OpenWrt; the smart home gadgets are on their own VLAN 30."
+    },
+    {
+      "key": "hass",
+      "text": "Home Assistant runs on the old ThinkPad; the hallway lights turn on by motion after sunset."
+    },
+    {
+      "key": "printer",
+      "text": "The 3D printer is a Prusa MK4; PETG sticks best with the textured sheet at 85 degrees."
+    },
+    {
+      "key": "invoice",
+      "text": "Freelance invoices go out on the last working day of the month with 14 day terms."
+    },
+    {
+      "key": "rate",
+      "text": "My day rate is 520 euros; non-profits get 20 percent off."
+    },
+    {
+      "key": "accountant",
+      "text": "Marta at Ledgerwise does my taxes; she wants receipts as one PDF per quarter."
+    },
+    {
+      "key": "client",
+      "text": "Harrow Books wants everything in British English and never on a Monday."
+    },
+    {
+      "key": "contract",
+      "text": "Contracts always cap liability at the fee paid, and I keep the copyright until the invoice is settled."
+    },
+    {
+      "key": "fonts",
+      "text": "The Harrow Books site uses Literata for body text and Inter for the interface."
+    },
+    {
+      "key": "astro",
+      "text": "The Harrow Books site is built with Astro and hosted on Netlify."
+    },
+    {
+      "key": "spanish",
+      "text": "I'm learning Spanish with a tutor on Thursday evenings; I'm around B1."
+    },
+    {
+      "key": "flight",
+      "text": "We fly to Lisbon on 12 June with TAP and come back on the 20th."
+    },
+    {
+      "key": "hotel",
+      "text": "In Lisbon we stay in Alfama, in a flat with no lift, so pack light."
+    },
+    {
+      "key": "passport",
+      "text": "My passport runs out in February 2029."
+    }
+  ],
+  "queries": [
+    {
+      "q": "which hdmi port should the playstation go in",
+      "want": "tv"
+    },
+    {
+      "q": "what should the boiler pressure be",
+      "want": "boiler"
+    },
+    {
+      "q": "what colour is the hallway",
+      "want": "paint"
+    },
+    {
+      "q": "when is the dog due her jab",
+      "want": "vet"
+    },
+    {
+      "q": "what do I feed Biscuit",
+      "want": "dogfood"
+    },
+    {
+      "q": "what oil does the car need",
+      "want": "car"
+    },
+    {
+      "q": "where do we take the car for its MOT",
+      "want": "mot"
+    },
+    {
+      "q": "what's my marathon goal time",
+      "want": "marathon"
+    },
+    {
+      "q": "why shouldn't I run too much each week",
+      "want": "knee"
+    },
+    {
+      "q": "how much coffee for a pour over",
+      "want": "coffee"
+    },
+    {
+      "q": "when do I feed the starter",
+      "want": "sourdough"
+    },
+    {
+      "q": "what can I cook when Anna comes for dinner",
+      "want": "anna"
+    },
+    {
+      "q": "which engine is the platformer made with",
+      "want": "game-engine"
+    },
+    {
+      "q": "what resolution does the game render at",
+      "want": "game-res"
+    },
+    {
+      "q": "what format are save files in",
+      "want": "save"
+    },
+    {
+      "q": "how long is coyote time",
+      "want": "jump"
+    },
+    {
+      "q": "who is making the music for the game",
+      "want": "music"
+    },
+    {
+      "q": "when is the demo coming out",
+      "want": "steam"
+    },
+    {
+      "q": "how much will the game cost",
+      "want": "price"
+    },
+    {
+      "q": "why is controller vibration disabled",
+      "want": "gamepad"
+    },
+    {
+      "q": "how big are the drives in the nas",
+      "want": "nas"
+    },
+    {
+      "q": "where are our family pictures backed up",
+      "want": "photos"
+    },
+    {
+      "q": "which vlan are the iot devices on",
+      "want": "router"
+    },
+    {
+      "q": "what machine runs home assistant",
+      "want": "hass"
+    },
+    {
+      "q": "bed temperature for petg",
+      "want": "printer"
+    },
+    {
+      "q": "when do I send invoices",
+      "want": "invoice"
+    },
+    {
+      "q": "what do I charge per day",
+      "want": "rate"
+    },
+    {
+      "q": "how does my accountant want receipts",
+      "want": "accountant"
+    },
+    {
+      "q": "what spelling does Harrow Books want",
+      "want": "client"
+    },
+    {
+      "q": "who owns the copyright before a client pays",
+      "want": "contract"
+    },
+    {
+      "q": "body font on the bookshop site",
+      "want": "fonts"
+    },
+    {
+      "q": "where is the Harrow Books site hosted",
+      "want": "astro"
+    },
+    {
+      "q": "what level is my spanish",
+      "want": "spanish"
+    },
+    {
+      "q": "when do we fly back from Lisbon",
+      "want": "flight"
+    },
+    {
+      "q": "does the Lisbon flat have a lift",
+      "want": "hotel"
+    },
+    {
+      "q": "when does my passport expire",
+      "want": "passport"
+    },
+    {
+      "q": "how much does the vet charge for a check-up",
+      "want": ""
+    },
+    {
+      "q": "what size is the bedroom TV",
+      "want": ""
+    },
+    {
+      "q": "who installed the boiler",
+      "want": ""
+    },
+    {
+      "q": "what colour is the kitchen",
+      "want": ""
+    },
+    {
+      "q": "how old is Biscuit",
+      "want": ""
+    },
+    {
+      "q": "how much is the car insurance",
+      "want": ""
+    },
+    {
+      "q": "what running shoes do I wear",
+      "want": ""
+    },
+    {
+      "q": "which grinder do I use for coffee",
+      "want": ""
+    },
+    {
+      "q": "what is Joel's birthday",
+      "want": ""
+    },
+    {
+      "q": "how many levels does the game have",
+      "want": ""
+    },
+    {
+      "q": "who draws the art for the game",
+      "want": ""
+    },
+    {
+      "q": "how many wishlists do we have on steam",
+      "want": ""
+    },
+    {
+      "q": "is the game coming to the switch",
+      "want": ""
+    },
+    {
+      "q": "what is the wifi password",
+      "want": ""
+    },
+    {
+      "q": "which UPS is the nas plugged into",
+      "want": ""
+    },
+    {
+      "q": "what filament brand do I buy",
+      "want": ""
+    },
+    {
+      "q": "what is my VAT number",
+      "want": ""
+    },
+    {
+      "q": "who is my contact at Harrow Books",
+      "want": ""
+    },
+    {
+      "q": "what's the deadline for the Harrow Books redesign",
+      "want": ""
+    },
+    {
+      "q": "how much does my spanish tutor cost",
+      "want": ""
+    },
+    {
+      "q": "which airport do we fly from",
+      "want": ""
+    },
+    {
+      "q": "did we book a rental car in Lisbon",
+      "want": ""
+    },
+    {
+      "q": "when does my driving licence expire",
+      "want": ""
+    },
+    {
+      "q": "what pension provider am I with",
+      "want": ""
+    },
+    {
+      "q": "how does photosynthesis work",
+      "want": ""
+    },
+    {
+      "q": "write a haiku about rain",
+      "want": ""
+    },
+    {
+      "q": "what is the boiling point of ethanol",
+      "want": ""
+    },
+    {
+      "q": "convert 30 miles to kilometres",
+      "want": ""
+    },
+    {
+      "q": "who painted the girl with a pearl earring",
+      "want": ""
+    },
+    {
+      "q": "how do I reverse a list in python",
+      "want": ""
+    },
+    {
+      "q": "what's the difference between a crow and a raven",
+      "want": ""
+    },
+    {
+      "q": "suggest a film for tonight",
+      "want": ""
+    }
+  ]
+}
