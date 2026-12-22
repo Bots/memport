@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -83,7 +84,12 @@ func LoadRemote(rawURL, tokenFile string) (*Remote, error) {
 }
 
 // TokenFileTooOpen reports a token file others on this machine can read.
+// Windows has no such permission bits (Go reports every file as 0666),
+// so there it never warns.
 func TokenFileTooOpen(path string) bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().Perm()&0o077 != 0
 }

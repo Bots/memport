@@ -28,8 +28,8 @@ const (
 	// queue, so a long backlog can't hold up an agent's hook.
 	flushMax    = 20
 	flushBudget = 6 * time.Second
-	// claimStale: a claimed entry older than this belonged to a process
-	// that died mid-send, and is taken back.
+	// claimStale: a claim older than this belonged to a process that died
+	// mid-send, and its entry is taken back.
 	claimStale = 2 * time.Minute
 )
 
@@ -88,16 +88,29 @@ func (r *Remote) enqueue(text, source string) error {
 	return nil
 }
 
-// queued lists waiting entries, oldest first, taking back claims left
-// by processes that died.
+// queued lists waiting entries, oldest first, leaving out those being
+// sent now and taking back claims left by processes that died.
 func (r *Remote) queued() []string {
 	ents, err := os.ReadDir(r.spool)
 	if err != nil {
 		return nil
 	}
+	claimed := map[string]bool{}
+	for _, e := range ents {
+		n, ok := strings.CutSuffix(e.Name(), ".lock")
+		if !ok {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > claimStale {
+			os.Remove(filepath.Join(r.spool, e.Name()))
+			continue
+		}
+		claimed[n] = true
+	}
 	var names []string
 	for _, e := range ents {
 		n := e.Name()
+		// up to v0.1.6 a claim was the entry renamed to .sending
 		if strings.HasSuffix(n, ".sending") {
 			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > claimStale {
 				os.Rename(filepath.Join(r.spool, n), filepath.Join(r.spool, strings.TrimSuffix(n, ".sending")))
@@ -105,7 +118,7 @@ func (r *Remote) queued() []string {
 			}
 			continue
 		}
-		if strings.HasSuffix(n, ".json") {
+		if strings.HasSuffix(n, ".json") && !claimed[n] {
 			names = append(names, n)
 		}
 	}
@@ -126,8 +139,9 @@ func (r *Remote) Queued() int { return len(r.queued()) }
 
 // Flush sends queued captures, oldest first, until the queue is empty,
 // the server fails again, or the time budget runs out. Each entry is
-// claimed by renaming it, so two agents flushing at once never send
-// the same one twice.
+// claimed by creating a lock file next to it, so two agents flushing at
+// once never send the same one twice. (Renaming the entry isn't a safe
+// claim: on Windows two processes can both succeed.)
 func (r *Remote) Flush() (sent int) {
 	if r.spool == "" {
 		return 0
@@ -138,24 +152,31 @@ func (r *Remote) Flush() (sent int) {
 			return sent
 		}
 		path := filepath.Join(r.spool, n)
-		claim := path + ".sending"
-		if os.Rename(path, claim) != nil {
-			continue // another process took it
+		lock := path + ".lock"
+		l, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			continue // another process has it
 		}
-		os.Chtimes(claim, time.Now(), time.Now())
-		data, err := os.ReadFile(claim)
+		l.Close()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			os.Remove(lock) // sent by another process since we listed it
+			continue
+		}
 		var e spoolEntry
-		if err != nil || json.Unmarshal(data, &e) != nil {
-			os.Remove(claim) // unreadable: nothing to retry
+		if json.Unmarshal(data, &e) != nil {
+			os.Remove(path) // unreadable: nothing to retry
+			os.Remove(lock)
 			continue
 		}
 		var out struct{}
 		err = r.post("/api/hook/capture", map[string]string{"text": e.Text, "source": e.Source}, &out)
 		if err != nil && retryable(err) {
-			os.Rename(claim, path) // still down: keep it, stop for now
+			os.Remove(lock) // still down: keep it, stop for now
 			return sent
 		}
-		os.Remove(claim) // sent, or refused for good
+		os.Remove(path) // sent, or refused for good; before the lock goes
+		os.Remove(lock)
 		if err == nil {
 			sent++
 		}
