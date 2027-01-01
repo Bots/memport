@@ -116,12 +116,20 @@ func encodeVector(v []float32) []byte {
 	return buf
 }
 
-func decodeVector(b []byte) []float32 {
-	v := make([]float32, len(b)/4)
-	for i := range v {
-		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+func decodeVector(b []byte) []float32 { return decodeVectorInto(nil, b) }
+
+// decodeVectorInto is decodeVector reusing buf's space when it's big
+// enough, for loops that look at one stored vector at a time.
+func decodeVectorInto(buf []float32, b []byte) []float32 {
+	n := len(b) / 4
+	if cap(buf) < n {
+		buf = make([]float32, n)
 	}
-	return v
+	buf = buf[:n]
+	for i := range buf {
+		buf[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return buf
 }
 
 func (s *Store) Add(text, source, tags string) (int64, error) {
@@ -204,6 +212,44 @@ func copyOf(vec []float32, text string, among []storedVec, threshold float32) (i
 	return 0, false
 }
 
+// storedCopies finds, for each text, the oldest stored memory it copies
+// (see copyOf), by index. It reads the store one memory at a time, so
+// saving a turn doesn't need the whole store in memory.
+func (s *Store) storedCopies(vecs [][]float32, texts []string, threshold float32) (map[int]int64, error) {
+	rows, err := s.db.Query(`SELECT id, text, vector FROM chunks WHERE model = ? ORDER BY id`, s.embedder.Name())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	norms := make([]float32, len(vecs))
+	for i, v := range vecs {
+		norms[i] = norm(v)
+	}
+	words := make([]map[string]bool, len(texts))
+	out := map[int]int64{}
+	var vec []float32
+	for rows.Next() {
+		var id int64
+		var text, b sql.RawBytes
+		if err := rows.Scan(&id, &text, &b); err != nil {
+			return nil, err
+		}
+		vec = decodeVectorInto(vec, b)
+		for i := range vecs {
+			if _, done := out[i]; done || norms[i] == 0 || cosine(vec, vecs[i], norms[i]) < threshold {
+				continue
+			}
+			if words[i] == nil {
+				words[i] = wordSet(texts[i])
+			}
+			if coversWords(wordSet(string(text)), words[i]) {
+				out[i] = id
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
 // wordSet is the lowercased words and numbers of s.
 func wordSet(s string) map[string]bool {
 	out := map[string]bool{}
@@ -261,17 +307,22 @@ func (s *Store) AddManyNew(texts []string, source, tags string) (ids []int64, sk
 	if err != nil {
 		return nil, nil, fmt.Errorf("vectorstore: embed: %w", err)
 	}
-	var existing []storedVec
+	var copies map[int]int64
 	if s.realModel() {
-		if existing, err = s.currentVectors(); err != nil {
+		if copies, err = s.storedCopies(vecs, texts, DuplicateCosine); err != nil {
 			return nil, nil, err
 		}
 	}
+	var added []storedVec // earlier texts of this call
 	skipped = map[int]int64{}
 	now := float64(time.Now().UnixNano()) / 1e9
 	for i, text := range texts {
 		if s.realModel() {
-			if id, ok := copyOf(vecs[i], text, existing, DuplicateCosine); ok {
+			id, ok := copies[i]
+			if !ok {
+				id, ok = copyOf(vecs[i], text, added, DuplicateCosine)
+			}
+			if ok {
 				skipped[i] = id
 				continue
 			}
@@ -285,7 +336,7 @@ func (s *Store) AddManyNew(texts []string, source, tags string) (ids []int64, sk
 		}
 		id, _ := res.LastInsertId()
 		ids = append(ids, id)
-		existing = append(existing, storedVec{id: id, src: source, txt: text, vec: vecs[i]})
+		added = append(added, storedVec{id: id, src: source, txt: text, vec: vecs[i]})
 	}
 	return ids, skipped, nil
 }
@@ -355,7 +406,7 @@ type row struct {
 	source  string
 	tags    string
 	created float64
-	vector  []float32
+	score   float32
 }
 
 // Search ranks chunks by cosine similarity to query. Normally only
@@ -372,23 +423,44 @@ func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, erro
 		q += ` AND source = ?`
 		args = append(args, sourceFilter)
 	}
+	var any int
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM chunks)`).Scan(&any); err != nil {
+		return nil, err
+	}
+	if any == 0 {
+		return nil, nil
+	}
+	qvecs, err := s.embedder.Embed([]string{query})
+	if err != nil {
+		return nil, fmt.Errorf("vectorstore: embed query: %w", err)
+	}
+	qvec := qvecs[0]
+	qnorm := norm(qvec)
+	if qnorm == 0 {
+		qnorm = 1
+	}
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
+	// Each vector is scored as it's read and then dropped: they are most
+	// of a store's size, and keeping them all meant one search needed
+	// more memory than the store takes on disk.
+	var vec []float32
 	var all []row
 	var rehash []int // rows saved under another model, hashed below
 	for rows.Next() {
 		var r row
 		var rowModel string
-		var vecBytes []byte
+		var vecBytes sql.RawBytes
 		if err := rows.Scan(&r.id, &r.text, &r.source, &r.tags, &r.created, &rowModel, &vecBytes); err != nil {
 			return nil, err
 		}
 		if rowModel == model {
-			r.vector = decodeVector(vecBytes)
+			vec = decodeVectorInto(vec, vecBytes)
+			r.score = cosine(vec, qvec, qnorm)
 		} else {
 			rehash = append(rehash, len(all))
 		}
@@ -407,30 +479,19 @@ func (s *Store) Search(query string, topK int, sourceFilter string) ([]Hit, erro
 			return nil, fmt.Errorf("vectorstore: embed: %w", err)
 		}
 		for i, j := range rehash {
-			all[j].vector = vecs[i]
+			all[j].score = cosine(vecs[i], qvec, qnorm)
 		}
 	}
 	if len(all) == 0 {
 		return nil, nil
 	}
 
-	qvecs, err := s.embedder.Embed([]string{query})
-	if err != nil {
-		return nil, fmt.Errorf("vectorstore: embed query: %w", err)
-	}
-	qvec := qvecs[0]
-	qnorm := norm(qvec)
-	if qnorm == 0 {
-		qnorm = 1
-	}
-
 	hits := make([]Hit, len(all))
 	texts := make([]string, len(all))
 	for i, r := range all {
-		score := cosine(r.vector, qvec, qnorm)
 		hits[i] = Hit{
 			ID: r.id, Text: r.text, Source: r.source, Tags: r.tags,
-			Score: score, Created: time.Unix(0, int64(r.created*1e9)),
+			Score: r.score, Created: time.Unix(0, int64(r.created*1e9)),
 		}
 		texts[i] = r.text
 	}

@@ -27,8 +27,13 @@ import (
 
 const (
 	// MaxCaptureChars caps what one turn (or compression tail)
-	// contributes, same as the original Hermes plugin.
-	MaxCaptureChars = 4000
+	// contributes. On 1,046 real Claude Code turns 4000 cut two; this
+	// cuts none.
+	MaxCaptureChars = 8000
+	// maxRecallChars caps one memory handed to the agent. A stored piece
+	// is at most this long (chunkTurn), so memories arrive whole; at 400
+	// most of a piece's answer was cut off after its question.
+	maxRecallChars = 1200
 	// minCaptureChars skips "ok" / "thanks" / "yes" turns.
 	minCaptureChars = 40
 	// DefaultMinScore drops weak vector hits from injected context.
@@ -273,7 +278,7 @@ func RecallContextIn(mem *memory.PortableMemory, query string, topK int, minScor
 			// on a word
 			text = "User: " + memory.ShortenAtWord(strings.Join(strings.Fields(q), " "), 160) + " Assistant: […] " + fromWord(text)
 		}
-		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.In(loc).Format("2006-01-02"), h.Score, truncate(text, 400)))
+		lines = append(lines, fmt.Sprintf("- (%s, %.2f) %s", h.Created.In(loc).Format("2006-01-02"), h.Score, truncate(text, maxRecallChars)))
 	}
 	lines = append(lines, wikiLines(res.WikiMatches)...)
 	if len(lines) == 0 {
