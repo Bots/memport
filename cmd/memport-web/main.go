@@ -13,7 +13,7 @@
 // Hosted (multi-tenant) mode: accounts, a waitlist, one memory per
 // account under DATA/tenants/<id>/:
 //
-//	memport-web --hosted --data DIR --base-url https://memport.example.com [--quota-mb 200]
+//	memport-web --hosted --data DIR --base-url https://memport.example.com [--quota-mb 500]
 //	memport-web admin add-user --data DIR --base-url URL --email E [--admin] [--import-root DIR]
 //	memport-web admin reset-link --data DIR --base-url URL --email E
 //	memport-web admin users --data DIR
@@ -63,7 +63,7 @@ func main() {
 	hosted := flag.Bool("hosted", false, "multi-tenant mode: accounts, waitlist, one memory per account (needs --data and --base-url)")
 	dataDir := flag.String("data", "", "hosted mode: directory for accounts.db and tenants/")
 	baseURL := flag.String("base-url", "", "hosted mode: public URL, used in invite links")
-	quotaMB := flag.Int64("quota-mb", 200, "hosted mode: storage per account in MB (0 = unlimited)")
+	quotaMB := flag.Int64("quota-mb", 500, "hosted mode: storage per account in MB (0 = unlimited)")
 	flag.Parse()
 
 	if *hosted {

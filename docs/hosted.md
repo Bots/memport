@@ -34,8 +34,11 @@ true when changing anything below.
 
 Logins: email + password (12+ characters), sessions stored server-side
 (revocable, "log out everywhere"), failed logins limited per IP and per
-account. Quota: `--quota-mb` (default 200). Past it, saving is refused;
-reading, export, forget and delete keep working.
+account. Quota: `--quota-mb` (default 500). Past it, saving is refused;
+reading, export, forget and delete keep working. A search holds the text
+of every memory in the account it searches, about half the account's
+size at its peak (235 MB for a 432 MB account), so raise the container's
+`mem_limit` along with the quota.
 
 ## Agents on other machines (API tokens)
 

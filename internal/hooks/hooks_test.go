@@ -110,6 +110,21 @@ func TestRecallContext(t *testing.T) {
 	}
 }
 
+func TestRecallHandsOverTheWholeMemory(t *testing.T) {
+	m := newMem(t)
+	answer := strings.Repeat("The release script builds six archives and checks each one. ", 9) + "The signing key lives with Dana."
+	if _, err := Capture(m, Turn("how does the release script work", answer), "hook:t"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := RecallContext(m, "how does the release script work", 5, DefaultMinScore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "lives with Dana.") {
+		t.Errorf("the end of the memory was cut off: %q", out)
+	}
+}
+
 func hookCommands(t *testing.T, settings []byte, event string) []string {
 	t.Helper()
 	var s struct {
